@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1200" viewBox="0 0 1000 1200" preserveAspectRatio="xMidYMid slice">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a2a2a"/><stop offset="1" stop-color="#8a6a62"/></linearGradient></defs>
+<rect width="1000" height="1200" fill="url(#g)"/>
+<g transform="translate(500.0,600.0)" fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+<path d="M-28 -14h56l5 52a6 6 0 0 1-6 6.6h-54a6 6 0 0 1-6-6.6l5-52Z"/><path d="M-16 -14v-8a16 16 0 0 1 32 0v8"/></g>
+<text x="500.0" y="678.0" text-anchor="middle" font-family="Arial,sans-serif" font-size="15" letter-spacing="4" fill="#fff" fill-opacity=".6">YOUR PHOTO HERE</text>
+</svg>

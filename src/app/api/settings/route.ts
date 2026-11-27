@@ -1,0 +1,101 @@
+import { NextRequest, NextResponse } from 'next/server';
+import bcrypt from 'bcryptjs';
+import connectDB from '@/lib/mongodb';
+import StoreSettings from '@/lib/models/StoreSettings';
+import User from '@/lib/models/User';
+import { getAdminFromRequest } from '@/lib/adminAuth';
+import { ensureSeeded } from '@/lib/seed';
+import { resolveSmtpConfig } from '@/lib/email';
+
+export async function GET(request: NextRequest) {
+  try {
+    const admin = await getAdminFromRequest(request);
+    if (!admin) {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+    }
+    await connectDB();
+    await ensureSeeded();
+
+    let settings = await StoreSettings.findOne({ key: 'global' }).lean();
+    if (!settings) {
+      settings = await StoreSettings.create({ key: 'global' });
+    }
+
+    const smtpStatus = await resolveSmtpConfig();
+
+    return NextResponse.json({
+      success: true,
+      data: {
+        ...settings,
+        smtpConfigured: smtpStatus.isReady,
+        effectiveSmtpUser: smtpStatus.smtpUser,
+        envEmailPassConfigured: Boolean(process.env.EMAIL_PASS?.trim()),
+        stripeSecretConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
+        stripePublishableKey:
+          settings.stripePublishableKey || process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || '',
+      },
+    });
+  } catch (error) {
+    console.error('GET /api/settings error:', error);
+    return NextResponse.json({ success: false, error: 'Failed to load settings' }, { status: 500 });
+  }
+}
+
+export async function PUT(request: NextRequest) {
+  try {
+    const admin = await getAdminFromRequest(request);
+    if (!admin) {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+    }
+    await connectDB();
+    const body = await request.json();
+
+    // Handle admin password change if requested
+    if (body.adminNewPassword) {
+      if (!body.adminCurrentPassword) {
+        return NextResponse.json({ success: false, error: 'Current admin password is required' }, { status: 400 });
+      }
+      const adminUser = await User.findById(admin.id).select('+password');
+      if (!adminUser) {
+        return NextResponse.json({ success: false, error: 'Admin user not found' }, { status: 404 });
+      }
+      const valid = await bcrypt.compare(body.adminCurrentPassword, adminUser.password);
+      if (!valid) {
+        return NextResponse.json({ success: false, error: 'Current password is incorrect' }, { status: 400 });
+      }
+      if (body.adminNewPassword.length < 6) {
+        return NextResponse.json({ success: false, error: 'New password must be at least 6 characters' }, { status: 400 });
+      }
+      adminUser.password = body.adminNewPassword;
+      await adminUser.save();
+      return NextResponse.json({ success: true, message: 'Admin password updated in MongoDB' });
+    }
+
+    const {
+      _id,
+      key,
+      stripeSecretConfigured,
+      smtpConfigured,
+      effectiveSmtpUser,
+      envEmailPassConfigured,
+      ...allowedFields
+    } = body;
+    void _id;
+    void key;
+    void stripeSecretConfigured;
+    void smtpConfigured;
+    void effectiveSmtpUser;
+    void envEmailPassConfigured;
+
+    const updated = await StoreSettings.findOneAndUpdate(
+      { key: 'global' },
+      { $set: allowedFields },
+      { upsert: true, new: true }
+    ).lean();
+
+    return NextResponse.json({ success: true, data: updated });
+  } catch (error) {
+    console.error('PUT /api/settings error:', error);
+    return NextResponse.json({ success: false, error: 'Failed to save settings' }, { status: 500 });
+  }
+}

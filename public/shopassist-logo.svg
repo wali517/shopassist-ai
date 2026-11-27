@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="236" height="36" viewBox="0 0 236 36" fill="none">
+  <rect x="1" y="2" width="32" height="32" rx="8.5" fill="#000000" />
+  <path
+    d="M10.5 13.5h13l1.1 11.8a1.4 1.4 0 0 1-1.4 1.5H10.8a1.4 1.4 0 0 1-1.4-1.5l1.1-11.8Z"
+    stroke="#ffffff"
+    stroke-width="1.65"
+    stroke-linejoin="round"
+  />
+  <path d="M13 13.5v-1.8a4 4 0 0 1 8 0v1.8" stroke="#ffffff" stroke-width="1.65" stroke-linecap="round" />
+  <path d="M17 17.1l1 2.4 2.4 1-2.4 1-1 2.4-1-2.4-2.4-1 2.4-1 1-2.4Z" fill="#ffffff" />
+  <text
+    x="42"
+    y="24"
+    fill="#000000"
+    font-family="Montserrat, Inter, system-ui, -apple-system, sans-serif"
+    font-size="16"
+    font-weight="700"
+    letter-spacing="3.2"
+  >
+    SHOPASSIST
+  </text>
+  <rect x="200" y="9" width="28" height="18" rx="4" fill="#000000" />
+  <text
+    x="214"
+    y="21.5"
+    text-anchor="middle"
+    fill="#ffffff"
+    font-family="Montserrat, Inter, system-ui, -apple-system, sans-serif"
+    font-size="10"
+    font-weight="700"
+    letter-spacing="1.4"
+  >
+    AI
+  </text>
+</svg>

@@ -1,0 +1,81 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { Eye } from 'lucide-react';
+
+export default function AdminCustomersPage() {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [customers, setCustomers] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetch('/api/users', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((j) => setCustomers(j.data || []))
+      .finally(() => setLoading(false));
+  }, []);
+
+  return (
+    <div className="bg-white border border-[#e5e5e5] rounded-2xl overflow-hidden shadow-xs">
+      <div className="p-5 border-b border-[#efefef]">
+        <h2 className="text-black font-semibold text-sm uppercase tracking-[0.06em]">
+          Registered Customers ({customers.length})
+        </h2>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs text-left">
+          <thead className="border-b border-[#efefef] text-[#666666] bg-[#fafafa] uppercase tracking-wider text-[10px]">
+            <tr>
+              <th className="p-4">Name</th>
+              <th className="p-4">Email</th>
+              <th className="p-4">Orders</th>
+              <th className="p-4">Total Spent</th>
+              <th className="p-4">Status</th>
+              <th className="p-4 text-right">Details / Access</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#f2f2f2]">
+            {loading ? (
+              <tr>
+                <td colSpan={6} className="p-8 text-center text-neutral-500">
+                  Loading customers...
+                </td>
+              </tr>
+            ) : (
+              customers.map((c) => (
+                <tr key={c._id} className="hover:bg-[#fafafa]">
+                  <td className="p-4 text-black font-semibold">{c.name}</td>
+                  <td className="p-4 text-[#444444]">{c.email}</td>
+                  <td className="p-4 text-[#444444]">{c.orderCount}</td>
+                  <td className="p-4 text-black font-semibold">
+                    Rs. {(c.totalSpent || 0).toLocaleString()}
+                  </td>
+                  <td className="p-4">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                        c.isActive !== false
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-red-50 text-red-700 border border-red-200'
+                      }`}
+                    >
+                      {c.isActive !== false ? 'Active' : 'Suspended'}
+                    </span>
+                  </td>
+                  <td className="p-4 text-right">
+                    <Link
+                      href={`/admin/customers/${c._id}`}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] border border-[#e5e5e5] bg-white hover:bg-black hover:text-white text-black transition-colors"
+                    >
+                      <Eye className="w-3.5 h-3.5" /> Manage
+                    </Link>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

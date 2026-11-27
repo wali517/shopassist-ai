@@ -1,0 +1,1808 @@
+import OpenAI from 'openai';
+import { differenceInDays } from 'date-fns';
+import Order from '@/lib/models/Order';
+import Product from '@/lib/models/Product';
+import Return from '@/lib/models/Return';
+import Ticket from '@/lib/models/Ticket';
+import Category from '@/lib/models/Category';
+import StoreSettings from '@/lib/models/StoreSettings';
+import StoreContent from '@/lib/models/StoreContent';
+import { matchPoliciesFromDB, getPoliciesFromDB, PolicyDocument } from '@/lib/policies';
+import { sendReturnEmail, sendStoreEmail } from '@/lib/email';
+
+export interface AIProductCard {
+  id: string;
+  name: string;
+  slug: string;
+  price: number;
+  comparePrice?: number;
+  image: string;
+  category?: string;
+  stock: number;
+}
+
+export interface AIOrderSummary {
+  orderNumber: string;
+  status: string;
+  paymentStatus: string;
+  orderDate: string;
+  estimatedDelivery?: string;
+  trackingNumber?: string;
+  carrier?: string;
+  isDelayed: boolean;
+  total: number;
+  items: { name: string; quantity: number; price: number; size?: string; image?: string }[];
+  shippingAddress: {
+    name: string;
+    street: string;
+    city: string;
+    province: string;
+  };
+}
+
+export interface AIReturnSummary {
+  returnNumber: string;
+  orderNumber: string;
+  status: string;
+  refundAmount: number;
+  refundReference?: string;
+  refundStatus: string;
+}
+
+export interface AISource {
+  type: 'order' | 'product' | 'policy' | 'faq' | 'return';
+  title: string;
+  url?: string;
+}
+
+export interface AIProcessResult {
+  reply: string;
+  intent: string;
+  sources: AISource[];
+  actionsTaken: string[];
+  suggestedProducts?: AIProductCard[];
+  orderData?: AIOrderSummary;
+  returnData?: AIReturnSummary;
+  ticketNumber?: string;
+  followUpSuggestions?: string[];
+  escalated: boolean;
+  resolved: boolean;
+}
+
+interface LiveProductRecord {
+  _id: unknown;
+  name: string;
+  slug: string;
+  sku: string;
+  price: number;
+  comparePrice?: number;
+  images: string[];
+  sizes: string[];
+  colors: string[];
+  material?: string;
+  careInstructions?: string;
+  description?: string;
+  shortDescription?: string;
+  tags?: string[];
+  stock: number;
+  isFeatured?: boolean;
+  isTrending?: boolean;
+  badge?: string;
+  soldCount?: number;
+  createdAt?: Date;
+  category?: { _id?: unknown; name?: string; slug?: string } | null;
+}
+
+const STOPWORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'another',
+  'any',
+  'anything',
+  'are',
+  'about',
+  'available',
+  'best',
+  'browse',
+  'budget',
+  'buy',
+  'can',
+  'cheapest',
+  'clothes',
+  'clothing',
+  'collection',
+  'collections',
+  'color',
+  'colors',
+  'come',
+  'comes',
+  'cost',
+  'different',
+  'discount',
+  'discounts',
+  'discounted',
+  'do',
+  'does',
+  'else',
+  'everything',
+  'expensive',
+  'find',
+  'for',
+  'from',
+  'get',
+  'give',
+  'good',
+  'have',
+  'help',
+  'highest',
+  'how',
+  'i',
+  'in',
+  'is',
+  'it',
+  'item',
+  'items',
+  'kind',
+  'latest',
+  'less',
+  'like',
+  'list',
+  'looking',
+  'lowest',
+  'many',
+  'markdown',
+  'me',
+  'more',
+  'most',
+  'much',
+  'my',
+  'need',
+  'new',
+  'nice',
+  'of',
+  'offer',
+  'offers',
+  'on',
+  'one',
+  'or',
+  'other',
+  'outfit',
+  'outfits',
+  'please',
+  'popular',
+  'price',
+  'product',
+  'products',
+  'recommend',
+  'recommendation',
+  'recommendations',
+  'sale',
+  'sell',
+  'shop',
+  'show',
+  'similar',
+  'size',
+  'sizes',
+  'some',
+  'something',
+  'special',
+  'stock',
+  'store',
+  'suggest',
+  'tell',
+  'than',
+  'that',
+  'the',
+  'there',
+  'these',
+  'this',
+  'those',
+  'to',
+  'trending',
+  'type',
+  'types',
+  'under',
+  'want',
+  'what',
+  'whats',
+  'where',
+  'which',
+  'wish',
+  'with',
+  'within',
+  'would',
+  'you',
+  'your',
+  'rs',
+  'pkr',
+]);
+
+function extractOrderNumber(text: string): string | null {
+  const match = text.toUpperCase().match(/\bSA-\d{4}-[A-Z0-9]{3,8}\b|\bSA-[A-Z0-9]{4,}-\w+\b/);
+  return match ? match[0] : null;
+}
+
+function extractBudget(text: string): { max?: number; min?: number } {
+  const rangeMatch = text.match(/between\s*(?:rs\.?|pkr)?\s*([\d,]+)\s*(?:and|to|-)\s*(?:rs\.?|pkr)?\s*([\d,]+)/i);
+  if (rangeMatch) {
+    const min = Number(rangeMatch[1].replace(/,/g, ''));
+    const max = Number(rangeMatch[2].replace(/,/g, ''));
+    if (Number.isFinite(min) && Number.isFinite(max) && max >= min) {
+      return { min, max };
+    }
+  }
+  const maxMatch =
+    text.match(/(?:under|below|less than|up to|upto|budget|max|around|within)\s*(?:rs\.?|pkr)?\s*([\d,]+)/i) ||
+    text.match(/(?:rs\.?|pkr)\s*([\d,]+)\s*(?:or less|budget|max)/i);
+  if (maxMatch) {
+    const max = Number(maxMatch[1].replace(/,/g, ''));
+    if (Number.isFinite(max) && max > 0) return { max };
+  }
+  const minMatch = text.match(/(?:above|over|more than|at least|minimum)\s*(?:rs\.?|pkr)?\s*([\d,]+)/i);
+  if (minMatch) {
+    const min = Number(minMatch[1].replace(/,/g, ''));
+    if (Number.isFinite(min) && min > 0) return { min };
+  }
+  return {};
+}
+
+async function lookupOrder(orderNumber?: string | null, userId?: string, email?: string) {
+  if (orderNumber) {
+    return Order.findOne({ orderNumber: new RegExp(`^${orderNumber}$`, 'i') })
+      .populate('items.product', 'name slug images')
+      .lean();
+  }
+  if (userId) {
+    return Order.findOne({ user: userId }).sort({ createdAt: -1 }).lean();
+  }
+  if (email) {
+    return Order.findOne({
+      $or: [
+        { guestEmail: email.toLowerCase() },
+        { 'shippingAddress.email': email.toLowerCase() },
+      ],
+    })
+      .sort({ createdAt: -1 })
+      .lean();
+  }
+  return null;
+}
+
+function formatOrderSummary(
+  order: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>
+): AIOrderSummary {
+  const now = new Date();
+  const isDelayed = Boolean(
+    order.estimatedDelivery &&
+      new Date(order.estimatedDelivery) < now &&
+      !['delivered', 'cancelled', 'refunded'].includes(order.status)
+  );
+  return {
+    orderNumber: order.orderNumber,
+    status: order.status,
+    paymentStatus: order.paymentStatus,
+    orderDate: new Date(order.createdAt).toDateString(),
+    estimatedDelivery: order.estimatedDelivery
+      ? new Date(order.estimatedDelivery).toDateString()
+      : undefined,
+    trackingNumber: order.trackingNumber,
+    carrier: order.trackingCarrier,
+    isDelayed,
+    total: order.total,
+    items: order.items.map((i) => ({
+      name: i.name,
+      quantity: i.quantity,
+      price: i.price,
+      size: i.size,
+      image: i.image,
+    })),
+    shippingAddress: {
+      name: order.shippingAddress.name,
+      street: order.shippingAddress.street,
+      city: order.shippingAddress.city,
+      province: order.shippingAddress.province,
+    },
+  };
+}
+
+function toProductCard(p: LiveProductRecord): AIProductCard {
+  return {
+    id: String(p._id),
+    name: p.name,
+    slug: p.slug,
+    price: p.price,
+    comparePrice: p.comparePrice,
+    image: p.images?.[0] || '',
+    category: p.category?.name,
+    stock: p.stock,
+  };
+}
+
+function resolveReferencedProductFromHistory(
+  products: LiveProductRecord[],
+  history?: { role: 'user' | 'assistant'; content: string }[]
+): LiveProductRecord | null {
+  if (!history || history.length === 0) return null;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const contentLower = history[i].content.toLowerCase();
+    for (const p of products) {
+      if (contentLower.includes(p.name.toLowerCase()) || contentLower.includes(p.sku.toLowerCase())) {
+        return p;
+      }
+    }
+  }
+  return null;
+}
+
+function searchCatalogProducts(
+  query: string,
+  allProducts: LiveProductRecord[],
+  categories: { _id: unknown; name: string; slug: string }[],
+  history?: { role: 'user' | 'assistant'; content: string }[]
+): {
+  matches: LiveProductRecord[];
+  exactFollowUpMatch?: LiveProductRecord | null;
+  specificSearchMissed: boolean;
+  budget: { min?: number; max?: number };
+  saleRequested: boolean;
+} {
+  const q = query.toLowerCase().trim();
+  const budget = extractBudget(query);
+  const saleRequested = /\b(on sale|sale items?|discounts?|discounted?|special offer|offers?|50% off|25% off|markdown)\b/i.test(q);
+  const wantsCheapest = /\b(cheapest|lowest priced?|most affordable|least expensive)\b/i.test(q);
+  const wantsMostExpensive = /\b(most expensive|highest priced?|priciest|luxury|premium)\b/i.test(q);
+  const wantsNewest = /\b(new in|new arrivals?|latest|newest)\b/i.test(q);
+  const wantsTrending = /\b(trending|popular|best sellers?|bestselling|top rated)\b/i.test(q);
+
+  // Follow-up pronoun resolution ("what sizes does it come in?", "is it in stock?")
+  const isFollowUpPronoun = /\b(it|this|that|first one|that item|this product|that outfit)\b/i.test(q);
+  if (isFollowUpPronoun && history && history.length > 0) {
+    const prevProduct = resolveReferencedProductFromHistory(allProducts, history);
+    if (prevProduct) {
+      return {
+        matches: [prevProduct],
+        exactFollowUpMatch: prevProduct,
+        specificSearchMissed: false,
+        budget,
+        saleRequested,
+      };
+    }
+  }
+
+  let pool = allProducts.filter((p) => p.stock > 0);
+  if (budget.max !== undefined) pool = pool.filter((p) => p.price <= budget.max!);
+  if (budget.min !== undefined) pool = pool.filter((p) => p.price >= budget.min!);
+  if (saleRequested) pool = pool.filter((p) => Boolean(p.comparePrice && p.comparePrice > p.price));
+
+  // Direct SKU match
+  const skuMatch = pool.find((p) => q.includes(p.sku.toLowerCase()));
+  if (skuMatch) {
+    return { matches: [skuMatch], specificSearchMissed: false, budget, saleRequested };
+  }
+
+  // Category detection
+  const matchedCat = categories.find((c) => {
+    const cName = c.name.toLowerCase();
+    const cSlug = c.slug.toLowerCase();
+    if (q.includes(cName) || q.includes(cSlug)) return true;
+    if (cSlug === 'ready-to-wear' && /\b(rtw|pret|peshwas|marina|dobby|velvet suit|bedford)\b/i.test(q)) {
+      return true;
+    }
+    if (cSlug === 'fragrances' && /\b(fragrances?|perfumes?|scents?|edp|mists?)\b/i.test(q)) {
+      return true;
+    }
+    if (cSlug === 'west' && /\b(west|western|blazers?|coats?|sweaters?|cardigans?|knitwear)\b/i.test(q)) {
+      return true;
+    }
+    if (cSlug === 'unstitched' && /\b(unstitched|3pc|3-piece|2-piece fabric|cotton satin)\b/i.test(q)) {
+      return true;
+    }
+    return false;
+  });
+
+  if (matchedCat) {
+    pool = pool.filter(
+      (p) => String(p.category?._id || '') === String(matchedCat._id) || p.category?.slug === matchedCat.slug
+    );
+  }
+
+  // Extract meaningful search tokens from query (excluding stopwords, numbers tied to budget, and matched category words)
+  const rawTokens = q
+    .replace(/['’]s\b/g, '')
+    .replace(/(\d),(\d)/g, '$1$2')
+    .replace(/[^a-z0-9.\-\s]/g, ' ')
+    .split(/\s+/)
+    .map((tok) => tok.replace(/^\.+|\.+$/g, ''))
+    .filter((tok) => tok.length >= 2 && !STOPWORDS.has(tok) && !/^\d+$/.test(tok));
+
+  const catTokens = new Set(
+    matchedCat
+      ? [
+          matchedCat.slug,
+          ...matchedCat.name.toLowerCase().split(/\s+/),
+          'rtw',
+          'pret',
+          'fragrance',
+          'fragrances',
+          'perfume',
+          'perfumes',
+          'scent',
+          'scents',
+          'western',
+          'knitwear',
+          'unstitched',
+        ]
+      : []
+  );
+  const searchTokens = rawTokens.filter((t) => !catTokens.has(t));
+
+  // Score every candidate in pool dynamically against real MongoDB fields
+  const scored = pool.map((p) => {
+    const nameLower = p.name.toLowerCase();
+    const haystack = [
+      p.name,
+      p.sku,
+      p.slug,
+      p.category?.name || '',
+      p.material || '',
+      p.shortDescription || '',
+      p.description || '',
+      ...(p.tags || []),
+      ...(p.colors || []),
+      ...(p.sizes || []),
+    ]
+      .join(' ')
+      .toLowerCase();
+
+    let score = 0;
+    if (q.includes(nameLower)) score += 100;
+
+    let matchedTokenCount = 0;
+    for (const tok of searchTokens) {
+      const singular = tok.endsWith('s') && tok.length > 3 ? tok.slice(0, -1) : tok;
+      const wordRe = new RegExp(`\\b${singular.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i');
+      if (wordRe.test(nameLower)) {
+        score += 12;
+        matchedTokenCount++;
+      } else if (wordRe.test(haystack) || haystack.includes(singular)) {
+        score += 5;
+        matchedTokenCount++;
+      }
+    }
+
+    if (p.isFeatured) score += 0.5;
+    if (p.isTrending) score += 0.3;
+    return { product: p, score, matchedTokenCount };
+  });
+
+  let results: LiveProductRecord[];
+  let specificSearchMissed = false;
+
+  if (searchTokens.length > 0) {
+    const matchedEntries = scored
+      .filter((s) => s.matchedTokenCount > 0)
+      .sort((a, b) => {
+        if (b.matchedTokenCount !== a.matchedTokenCount) {
+          return b.matchedTokenCount - a.matchedTokenCount;
+        }
+        if (b.score !== a.score) return b.score - a.score;
+        if (wantsCheapest) return a.product.price - b.product.price;
+        if (wantsMostExpensive) return b.product.price - a.product.price;
+        return (b.product.soldCount || 0) - (a.product.soldCount || 0);
+      });
+
+    const modifierTokens = new Set([
+      'black', 'white', 'maroon', 'pink', 'blush', 'beige', 'rust', 'brown', 'olive', 'green',
+      'blue', 'indigo', 'mustard', 'sage', 'grey', 'gray', 'red', 'yellow', 'navy', 'cream',
+      'winter', 'summer', 'festive', 'formal', 'casual', 'luxury', 'warm', 'soft', 'modern',
+      'classic', 'daily', 'evening', 'everyday', 'elegant', 'cropped', 'oversized', 'printed',
+      'embroidered', 'structured', 'tailored', 'flared', 'asymmetrical', 'regular', 'slim',
+    ]);
+
+    const unmatchedCoreNouns = searchTokens.filter((tok) => {
+      if (modifierTokens.has(tok)) return false;
+      const singular = tok.endsWith('s') && tok.length > 3 ? tok.slice(0, -1) : tok;
+      const re = new RegExp(`\\b${singular.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i');
+      return !pool.some((p) => {
+        const hay = [
+          p.name,
+          p.sku,
+          p.slug,
+          p.category?.name || '',
+          p.material || '',
+          p.shortDescription || '',
+          p.description || '',
+          ...(p.tags || []),
+        ].join(' ');
+        return re.test(hay) || hay.toLowerCase().includes(singular);
+      });
+    });
+
+    if (matchedEntries.length === 0 || (searchTokens.length >= 2 && unmatchedCoreNouns.length > 0)) {
+      specificSearchMissed = true;
+      results = [];
+    } else {
+      const fullMatches = matchedEntries.filter(
+        (s) => s.matchedTokenCount === searchTokens.length || s.score >= 100
+      );
+      if (fullMatches.length === 1 && (searchTokens.length >= 2 || fullMatches[0].score >= 100)) {
+        results = [fullMatches[0].product];
+      } else if (fullMatches.length > 0) {
+        results = fullMatches.slice(0, 4).map((s) => s.product);
+      } else {
+        results = matchedEntries.slice(0, 4).map((s) => s.product);
+      }
+    }
+  } else {
+    const sorted = [...pool].sort((a, b) => {
+      if (wantsCheapest) return a.price - b.price;
+      if (wantsMostExpensive) return b.price - a.price;
+      if (wantsNewest) {
+        return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+      }
+      if (wantsTrending) {
+        return (Number(Boolean(b.isTrending)) - Number(Boolean(a.isTrending))) || (b.soldCount || 0) - (a.soldCount || 0);
+      }
+      return (Number(Boolean(b.isFeatured)) - Number(Boolean(a.isFeatured))) || (b.soldCount || 0) - (a.soldCount || 0);
+    });
+    results = sorted.slice(0, 4);
+    if (results.length === 0 && (budget.max !== undefined || budget.min !== undefined || saleRequested || matchedCat)) {
+      specificSearchMissed = true;
+    }
+  }
+
+  return {
+    matches: results,
+    specificSearchMissed,
+    budget,
+    saleRequested,
+  };
+}
+
+async function createReturnWorkflow(params: {
+  orderNumber: string;
+  reason: string;
+  returnWindowDays: number;
+  storeName: string;
+  userId?: string;
+  email?: string;
+}): Promise<{
+  eligible: boolean;
+  reasonMessage: string;
+  returnData?: AIReturnSummary;
+}> {
+  const order = await Order.findOne({ orderNumber: new RegExp(`^${params.orderNumber}$`, 'i') });
+  if (!order) {
+    return {
+      eligible: false,
+      reasonMessage: `I couldn't find an order matching **${params.orderNumber}**. Please verify your order number and try again.`,
+    };
+  }
+
+  if (order.status === 'cancelled' || order.status === 'refunded') {
+    return {
+      eligible: false,
+      reasonMessage: `Order **${order.orderNumber}** is already **${order.status.toUpperCase()}** and cannot be returned.`,
+    };
+  }
+
+  if (order.status === 'return_requested') {
+    const existingRet = await Return.findOne({ order: order._id }).lean();
+    if (existingRet) {
+      return {
+        eligible: true,
+        reasonMessage: `A return request (**${existingRet.returnNumber}**) is already active for order **${order.orderNumber}** with refund reference \`${existingRet.refundReference || 'pending'}\`.`,
+        returnData: {
+          returnNumber: existingRet.returnNumber,
+          orderNumber: order.orderNumber,
+          status: existingRet.status,
+          refundAmount: existingRet.refundAmount,
+          refundReference: existingRet.refundReference,
+          refundStatus: existingRet.refundStatus,
+        },
+      };
+    }
+  }
+
+  if (order.status !== 'delivered') {
+    return {
+      eligible: false,
+      reasonMessage: `Order **${order.orderNumber}** is currently **${order.status.toUpperCase()}**. Returns can only be initiated once delivered. ${
+        ['pending', 'confirmed'].includes(order.status)
+          ? 'Since it has not shipped yet, you can cancel or modify it directly from the Track Order page.'
+          : `Once delivered, you have ${params.returnWindowDays} days to request a return.`
+      }`,
+    };
+  }
+
+  const deliveredDate = order.deliveredAt || order.updatedAt;
+  const daysSinceDelivery = differenceInDays(new Date(), new Date(deliveredDate));
+  if (daysSinceDelivery > params.returnWindowDays) {
+    return {
+      eligible: false,
+      reasonMessage: `Order **${order.orderNumber}** was delivered **${daysSinceDelivery} days ago**, which is past our **${params.returnWindowDays}-day** return window. Let me know if you'd like to talk to a support specialist for special review.`,
+    };
+  }
+
+  const returnNumber = `RET-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
+  const refundReference = `REF-${Date.now().toString().slice(-6)}`;
+
+  const createdReturn = await Return.create({
+    returnNumber,
+    order: order._id,
+    orderNumber: order.orderNumber,
+    user: order.user || params.userId,
+    customerEmail:
+      order.guestEmail || order.shippingAddress.email || params.email || 'guest@shopassistai.com',
+    customerName: order.shippingAddress.name,
+    items: order.items.map((item) => ({
+      product: item.product,
+      name: item.name,
+      quantity: item.quantity,
+      price: item.price,
+      reason: params.reason || 'customer_request',
+      condition: 'unopened',
+    })),
+    reason: params.reason || 'Requested via Store Assistant',
+    description: `AI-initiated return & refund workflow for delivered order (${daysSinceDelivery} days since delivery).`,
+    status: 'approved',
+    refundAmount: order.total,
+    refundStatus: 'initiated',
+    refundReference,
+    refundMethod: order.paymentMethod || 'stripe',
+    initiatedByAI: true,
+    statusHistory: [
+      { status: 'pending', timestamp: new Date(), note: 'Return request created by AI Support' },
+      {
+        status: 'approved',
+        timestamp: new Date(),
+        note: `Auto-approved (delivered ${daysSinceDelivery}d ago <= ${params.returnWindowDays}d policy)`,
+      },
+    ],
+  });
+
+  order.status = 'return_requested';
+  order.refundReference = refundReference;
+  order.refundAmount = order.total;
+  order.statusHistory.push({
+    status: 'return_requested',
+    timestamp: new Date(),
+    note: `Return ${returnNumber} & Refund ${refundReference} initiated via AI Support`,
+  });
+  await order.save();
+
+  await Ticket.create({
+    ticketNumber: `TKT-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
+    user: order.user || params.userId,
+    guestEmail: order.guestEmail || order.shippingAddress.email || 'guest@shopassistai.com',
+    guestName: order.shippingAddress.name,
+    subject: `Return Initiated — ${returnNumber} (${order.orderNumber})`,
+    category: 'return',
+    status: 'open',
+    priority: 'medium',
+    relatedOrder: order._id,
+    relatedReturn: createdReturn._id,
+    messages: [
+      {
+        sender: 'ai',
+        content: `Automated return ${returnNumber} created for Rs. ${order.total.toLocaleString()}. Refund reference: ${refundReference}.`,
+        timestamp: new Date(),
+      },
+    ],
+  });
+
+  const targetEmail = order.guestEmail || order.shippingAddress.email;
+  if (targetEmail) {
+    await sendReturnEmail({
+      email: targetEmail,
+      customerName: order.shippingAddress.name,
+      orderNumber: order.orderNumber,
+      returnNumber,
+      refundReference,
+      refundAmount: order.total,
+      status: 'approved',
+    });
+  }
+
+  return {
+    eligible: true,
+    reasonMessage: `I've verified that order **${order.orderNumber}** was delivered ${daysSinceDelivery} days ago (within ${params.storeName}'s ${params.returnWindowDays}-day return policy) and is **eligible**.\n\n**Return Created:** ${returnNumber}\n**Refund Reference:** ${refundReference} (Rs. ${order.total.toLocaleString()})\n**Order Status:** \`return_requested\``,
+    returnData: {
+      returnNumber,
+      orderNumber: order.orderNumber,
+      status: 'approved',
+      refundAmount: order.total,
+      refundReference,
+      refundStatus: 'initiated',
+    },
+  };
+}
+
+/** Strict, sandboxed recursive-descent math parser (supports +, -, *, /, ^, parentheses, %, sqrt). */
+function evaluateMathExpression(raw: string): number | null {
+  let expr = raw
+    .replace(/,/g, '')
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/\bplus\b/gi, '+')
+    .replace(/\bminus\b/gi, '-')
+    .replace(/\btimes\b|\bmultiplied by\b/gi, '*')
+    .replace(/\bdivided by\b/gi, '/')
+    .trim();
+
+  // Percentage phrasing: "20% of 5000" or "15% off 8000"
+  const pctOfMatch = expr.match(/(-?\d+(?:\.\d+)?)\s*%\s*of\s*(-?\d+(?:\.\d+)?)/i);
+  if (pctOfMatch) {
+    const pct = Number(pctOfMatch[1]);
+    const base = Number(pctOfMatch[2]);
+    return Number(((pct / 100) * base).toFixed(4));
+  }
+  const pctOffMatch = expr.match(/(-?\d+(?:\.\d+)?)\s*%\s*(?:off|discount on)\s*(-?\d+(?:\.\d+)?)/i);
+  if (pctOffMatch) {
+    const pct = Number(pctOffMatch[1]);
+    const base = Number(pctOffMatch[2]);
+    return Number((base * (1 - pct / 100)).toFixed(4));
+  }
+
+  // Square root phrasing
+  const sqrtMatch = expr.match(/(?:sqrt|square root of)\s*\(?\s*(\d+(?:\.\d+)?)\s*\)?/i);
+  if (sqrtMatch) {
+    const n = Number(sqrtMatch[1]);
+    return n >= 0 ? Number(Math.sqrt(n).toFixed(4)) : null;
+  }
+
+  // Extract pure arithmetic expression substring if embedded in a sentence
+  const arithSub = expr.match(/[-+(]?\s*\d+(?:\.\d+)?(?:\s*[+\-*/^]\s*\(?\s*-?\d+(?:\.\d+)?\s*\)?)+/);
+  if (!arithSub) return null;
+  expr = arithSub[0].replace(/\s+/g, '');
+
+  if (!/^[0-9+\-*/^().]+$/.test(expr)) return null;
+
+  let idx = 0;
+  const parseExpr = (): number | null => {
+    let left = parseTerm();
+    if (left === null) return null;
+    while (idx < expr.length && (expr[idx] === '+' || expr[idx] === '-')) {
+      const op = expr[idx++];
+      const right = parseTerm();
+      if (right === null) return null;
+      left = op === '+' ? left + right : left - right;
+    }
+    return left;
+  };
+  const parseTerm = (): number | null => {
+    let left = parsePower();
+    if (left === null) return null;
+    while (idx < expr.length && (expr[idx] === '*' || expr[idx] === '/')) {
+      const op = expr[idx++];
+      const right = parsePower();
+      if (right === null) return null;
+      if (op === '/' && right === 0) return null;
+      left = op === '*' ? left * right : left / right;
+    }
+    return left;
+  };
+  const parsePower = (): number | null => {
+    const left = parseUnary();
+    if (left === null) return null;
+    if (idx < expr.length && expr[idx] === '^') {
+      idx++;
+      const right = parsePower();
+      if (right === null) return null;
+      return Math.pow(left, right);
+    }
+    return left;
+  };
+  const parseUnary = (): number | null => {
+    if (expr[idx] === '-') {
+      idx++;
+      const v = parseUnary();
+      return v === null ? null : -v;
+    }
+    if (expr[idx] === '+') {
+      idx++;
+      return parseUnary();
+    }
+    return parsePrimary();
+  };
+  const parsePrimary = (): number | null => {
+    if (expr[idx] === '(') {
+      idx++;
+      const v = parseExpr();
+      if (expr[idx] !== ')') return null;
+      idx++;
+      return v;
+    }
+    const start = idx;
+    while (idx < expr.length && /[0-9.]/.test(expr[idx])) idx++;
+    if (idx === start) return null;
+    const n = Number(expr.slice(start, idx));
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const result = parseExpr();
+  if (result === null || idx !== expr.length || !Number.isFinite(result)) return null;
+  return Number(result.toFixed(6));
+}
+
+function tryUnitConversion(text: string): string | null {
+  const m = text.match(/(-?\d+(?:\.\d+)?)\s*(°?\s*[cf]\b|celsius|fahrenheit|km|kilometers?|miles?|mi\b|kg|kilograms?|lbs?|pounds?|cm|centimeters?|inches?|in\b|meters?|feet|ft\b|hours?|hrs?|minutes?|mins?)\s+(?:to|in|into)\s+(°?\s*[cf]\b|celsius|fahrenheit|km|kilometers?|miles?|mi\b|kg|kilograms?|lbs?|pounds?|cm|centimeters?|inches?|in\b|meters?|feet|ft\b|hours?|hrs?|minutes?|mins?)/i);
+  if (!m) return null;
+  const val = Number(m[1]);
+  const from = m[2].replace(/[°\s]/g, '').toLowerCase();
+  const to = m[3].replace(/[°\s]/g, '').toLowerCase();
+  if (!Number.isFinite(val)) return null;
+
+  const isC = (u: string) => u === 'c' || u === 'celsius';
+  const isF = (u: string) => u === 'f' || u === 'fahrenheit';
+  const isKm = (u: string) => u === 'km' || u.startsWith('kilometer');
+  const isMi = (u: string) => u === 'mi' || u.startsWith('mile');
+  const isKg = (u: string) => u === 'kg' || u.startsWith('kilogram');
+  const isLb = (u: string) => u.startsWith('lb') || u.startsWith('pound');
+  const isCm = (u: string) => u === 'cm' || u.startsWith('centimeter');
+  const isIn = (u: string) => u === 'in' || u.startsWith('inch');
+  const isM = (u: string) => u === 'm' || u.startsWith('meter');
+  const isFt = (u: string) => u === 'ft' || u === 'feet';
+  const isHr = (u: string) => u.startsWith('hour') || u.startsWith('hr');
+  const isMin = (u: string) => u.startsWith('min');
+
+  if (isC(from) && isF(to)) return `${val}°C equals **${Number(((val * 9) / 5 + 32).toFixed(2))}°F**.`;
+  if (isF(from) && isC(to)) return `${val}°F equals **${Number((((val - 32) * 5) / 9).toFixed(2))}°C**.`;
+  if (isKm(from) && isMi(to)) return `${val} km equals **${Number((val * 0.621371).toFixed(3))} miles**.`;
+  if (isMi(from) && isKm(to)) return `${val} miles equals **${Number((val * 1.60934).toFixed(3))} km**.`;
+  if (isKg(from) && isLb(to)) return `${val} kg equals **${Number((val * 2.20462).toFixed(3))} lbs**.`;
+  if (isLb(from) && isKg(to)) return `${val} lbs equals **${Number((val / 2.20462).toFixed(3))} kg**.`;
+  if (isCm(from) && isIn(to)) return `${val} cm equals **${Number((val / 2.54).toFixed(3))} inches**.`;
+  if (isIn(from) && isCm(to)) return `${val} inches equals **${Number((val * 2.54).toFixed(2))} cm**.`;
+  if (isM(from) && isCm(to)) return `${val} meters equals **${Number((val * 100).toFixed(2))} cm**.`;
+  if (isCm(from) && isM(to)) return `${val} cm equals **${Number((val / 100).toFixed(4))} meters**.`;
+  if (isFt(from) && isCm(to)) return `${val} ft equals **${Number((val * 30.48).toFixed(2))} cm**.`;
+  if (isHr(from) && isMin(to)) return `${val} hours equals **${Number((val * 60).toFixed(2))} minutes**.`;
+  if (isMin(from) && isHr(to)) return `${val} minutes equals **${Number((val / 60).toFixed(3))} hours**.`;
+  return null;
+}
+
+const CAPITALS: Record<string, string> = {
+  pakistan: 'Islamabad',
+  france: 'Paris',
+  'united kingdom': 'London',
+  uk: 'London',
+  england: 'London',
+  japan: 'Tokyo',
+  usa: 'Washington, D.C.',
+  'united states': 'Washington, D.C.',
+  america: 'Washington, D.C.',
+  china: 'Beijing',
+  india: 'New Delhi',
+  turkey: 'Ankara',
+  uae: 'Abu Dhabi',
+  'united arab emirates': 'Abu Dhabi',
+  'saudi arabia': 'Riyadh',
+  germany: 'Berlin',
+  italy: 'Rome',
+  spain: 'Madrid',
+  canada: 'Ottawa',
+  australia: 'Canberra',
+  brazil: 'Brasília',
+  egypt: 'Cairo',
+  russia: 'Moscow',
+  bangladesh: 'Dhaka',
+  iran: 'Tehran',
+  afghanistan: 'Kabul',
+  indonesia: 'Jakarta',
+  malaysia: 'Kuala Lumpur',
+  thailand: 'Bangkok',
+  'south korea': 'Seoul',
+  korea: 'Seoul',
+  switzerland: 'Bern',
+  netherlands: 'Amsterdam',
+  portugal: 'Lisbon',
+  greece: 'Athens',
+  qatar: 'Doha',
+  oman: 'Muscat',
+  kuwait: 'Kuwait City',
+  norway: 'Oslo',
+  sweden: 'Stockholm',
+  mexico: 'Mexico City',
+  argentina: 'Buenos Aires',
+};
+
+function answerDeterministicGeneralQuestion(
+  msg: string,
+  storeName: string,
+  featuredName?: string
+): { reply: string; isFactualOrGreeting: boolean } {
+  const q = msg.toLowerCase().trim();
+
+  // 1. Unit Conversion
+  const conversion = tryUnitConversion(msg);
+  if (conversion) {
+    return { reply: conversion, isFactualOrGreeting: true };
+  }
+
+  // 2. Number comparisons ("which is bigger 9.11 or 9.9")
+  const cmpMatch = msg.match(/(?:which|what)\s+is\s+(bigger|larger|greater|smaller)\s*[,:]?\s*(-?\d+(?:\.\d+)?)\s+(?:or|and|vs\.?)\s+(-?\d+(?:\.\d+)?)/i);
+  if (cmpMatch) {
+    const wantSmaller = cmpMatch[1].toLowerCase() === 'smaller';
+    const n1 = Number(cmpMatch[2]);
+    const n2 = Number(cmpMatch[3]);
+    if (n1 === n2) {
+      return { reply: `Mathematically, **${cmpMatch[2]}** and **${cmpMatch[3]}** are **equal**.`, isFactualOrGreeting: true };
+    }
+    const answer = wantSmaller ? (n1 < n2 ? cmpMatch[2] : cmpMatch[3]) : (n1 > n2 ? cmpMatch[2] : cmpMatch[3]);
+    return {
+      reply: `Mathematically, **${answer}** is ${cmpMatch[1].toLowerCase()} (**${Math.max(n1, n2)} > ${Math.min(n1, n2)}**). *(Note: in software versioning, 9.11 is a later minor build than 9.9.)*`,
+      isFactualOrGreeting: true,
+    };
+  }
+
+  // 3. Exact Arithmetic & Percentages
+  const mathVal = evaluateMathExpression(msg);
+  if (mathVal !== null) {
+    return {
+      reply: `The answer is **${mathVal.toLocaleString(undefined, { maximumFractionDigits: 6 })}**.`,
+      isFactualOrGreeting: true,
+    };
+  }
+
+  // 4. Date / Day / Year
+  if (/\b(what day is today|today'?s date|current date|what date is it|what year is it)\b/i.test(q)) {
+    const now = new Date();
+    return {
+      reply: `Today is **${now.toLocaleDateString('en-US', {
+        weekday: 'long',
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      })}**.`,
+      isFactualOrGreeting: true,
+    };
+  }
+
+  // 5. Capitals lookup
+  const capMatch = q.match(/\bcapital(?:\s+city)?\s+of\s+(?:the\s+)?([a-z\s]+?)[?.!]*$/i);
+  if (capMatch) {
+    const country = capMatch[1].trim().toLowerCase();
+    const capital = CAPITALS[country];
+    if (capital) {
+      const displayCountry = country.replace(/\b\w/g, (c) => c.toUpperCase());
+      return {
+        reply: `The capital of **${displayCountry}** is **${capital}**.`,
+        isFactualOrGreeting: true,
+      };
+    }
+  }
+
+  // 6. High-frequency factual science / tech / general trivia
+  if (/\b(boiling point of water|what temperature does water boil)\b/i.test(q)) {
+    return { reply: 'At standard atmospheric pressure (1 atm), water boils at **100°C (212°F)**.', isFactualOrGreeting: true };
+  }
+  if (/\b(freezing point of water|what temperature does water freeze)\b/i.test(q)) {
+    return { reply: 'At standard atmospheric pressure, pure water freezes at **0°C (32°F)**.', isFactualOrGreeting: true };
+  }
+  if (/\bspeed of light\b/i.test(q)) {
+    return { reply: 'The speed of light in a vacuum is approximately **299,792,458 meters per second** (about **300,000 km/s**).', isFactualOrGreeting: true };
+  }
+  if (/\bhow many planets\b/i.test(q)) {
+    return { reply: 'There are **8** planets in our solar system: Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, and Neptune.', isFactualOrGreeting: true };
+  }
+  if (/\b(largest planet|biggest planet)\b/i.test(q)) {
+    return { reply: '**Jupiter** is the largest planet in our solar system.', isFactualOrGreeting: true };
+  }
+  if (/\b(closest planet to the sun|nearest planet to the sun)\b/i.test(q)) {
+    return { reply: '**Mercury** is the closest planet to the Sun (even though Venus is the hottest due to its dense greenhouse atmosphere).', isFactualOrGreeting: true };
+  }
+  if (/\b(how many continents)\b/i.test(q)) {
+    return { reply: 'There are **7 continents** on Earth: Asia, Africa, North America, South America, Antarctica, Europe, and Australia (Oceania).', isFactualOrGreeting: true };
+  }
+  if (/\b(largest ocean|deepest ocean)\b/i.test(q)) {
+    return { reply: 'The **Pacific Ocean** is both the largest and the deepest ocean on Earth.', isFactualOrGreeting: true };
+  }
+  if (/\b(why (do )?stars twinkle)\b/i.test(q)) {
+    return { reply: 'Stars appear to twinkle because their light bends repeatedly through moving layers of warm and cool air in Earth’s atmosphere before reaching your eyes (**astronomical scintillation**).', isFactualOrGreeting: true };
+  }
+  if (/\bwhy is the sky blue\b/i.test(q)) {
+    return { reply: 'The sky looks blue due to **Rayleigh scattering**: atmospheric gases scatter shorter blue wavelengths of sunlight in every direction much more effectively than longer red wavelengths.', isFactualOrGreeting: true };
+  }
+  if (/\b(how many bones in (the )?human body)\b/i.test(q)) {
+    return { reply: 'An adult human body has **206 bones** (babies are born with around 270–300 softer bones/cartilage that gradually fuse).', isFactualOrGreeting: true };
+  }
+  if (/\b(chemical formula (of|for) water)\b/i.test(q)) {
+    return { reply: 'The chemical formula for water is **H₂O** (two hydrogen atoms bonded to one oxygen atom).', isFactualOrGreeting: true };
+  }
+  if (/\bwho (are you|made you|built you|created you)\b/i.test(q) || /\bwhat can you do\b/i.test(q)) {
+    return {
+      reply: `I’m **${storeName}**, connected directly to our live MongoDB store database! I can:\n• Look up exact product prices, sizes, colors, materials & live stock\n• Track orders (\`SA-...\`) and verify shipping ETAs\n• Answer shipping, payment (**Stripe & COD**), promo code (**\`WELCOME10\`**), and **30-day return** policies\n• Start eligible return requests or escalate issues to a support ticket\n• Calculate math, unit conversions, and everyday questions!`,
+      isFactualOrGreeting: true,
+    };
+  }
+  if (/^(hi|hello|hey|salam|assalam|assalam[- ]o[- ]alaikum|good morning|good afternoon|good evening)\b[!.,\s]*$/i.test(q) || /\bhow are you\b/i.test(q)) {
+    return {
+      reply: `Hello! I’m doing great and ready to help on **${storeName}**. Ask me about any outfit, fragrance, order number, shipping/return policy, or even a quick calculation!`,
+      isFactualOrGreeting: true,
+    };
+  }
+  if (/^(thanks|thank you|thx|jazakallah|shukriya)\b/i.test(q)) {
+    return {
+      reply: `You're very welcome! Let me know anytime if you want help finding an outfit, checking an order, or anything else on **${storeName}**.`,
+      isFactualOrGreeting: true,
+    };
+  }
+  if (/\b(joke|tell me a joke)\b/i.test(q)) {
+    return {
+      reply: 'Why did the winter shawl refuse to argue? Because it preferred to keep everything wrapped up warmly! Ask another question or browse our catalog anytime.',
+      isFactualOrGreeting: true,
+    };
+  }
+  if (/\bwhat is (mongodb|next\.?js|typescript|react|api)\b/i.test(q)) {
+    if (/mongodb/i.test(q)) return { reply: '**MongoDB** is a NoSQL document database storing data as flexible JSON-like (BSON) documents in collections — it powers the live catalog, orders, returns, and chat sessions on this store.', isFactualOrGreeting: true };
+    if (/next\.?js/i.test(q)) return { reply: '**Next.js** is a full-stack React framework with App Router server rendering, API routes, static optimization, and TypeScript support.', isFactualOrGreeting: true };
+    if (/typescript/i.test(q)) return { reply: '**TypeScript** is a strongly typed superset of JavaScript that compiles to plain JavaScript and catches type bugs before runtime.', isFactualOrGreeting: true };
+    if (/react/i.test(q)) return { reply: '**React** is a component-based JavaScript library for building interactive user interfaces with declarative state.', isFactualOrGreeting: true };
+    if (/\bapi\b/i.test(q)) return { reply: 'An **API (Application Programming Interface)** is a defined contract allowing two software components—like a storefront frontend and MongoDB backend—to exchange requests and responses cleanly.', isFactualOrGreeting: true };
+  }
+
+  // Honest, helpful response when open-world LLM API key is not configured
+  const hasKeyHint = featuredName ? ` (such as **${featuredName}**)` : '';
+  return {
+    reply: `I specialize in **${storeName}** live MongoDB catalog lookup, order tracking, returns, policies, plus instant math calculations and unit conversions — I don't have an active external LLM API key configured for open-ended web trivia like *"${msg.length > 60 ? `${msg.slice(0, 57)}...` : msg}"*, and I'd rather give you an honest answer than guess incorrectly.\n\nTry asking about our products${hasKeyHint}, prices, shipping/returns, tracking an order, or calculations like \`20% of 5000\`!`,
+    isFactualOrGreeting: false,
+  };
+}
+
+async function buildLiveStoreContextText() {
+  const [settings, categories, products, storeContent] = await Promise.all([
+    StoreSettings.findOne({ key: 'global' }).lean(),
+    Category.find({ isActive: true }).sort({ sortOrder: 1 }).lean(),
+    Product.find({ isActive: true })
+      .populate('category', 'name slug')
+      .select(
+        'name slug sku price comparePrice images sizes colors material careInstructions description shortDescription tags stock isFeatured isTrending badge soldCount createdAt category'
+      )
+      .sort({ soldCount: -1 })
+      .lean(),
+    StoreContent.findOne({ key: 'global' }).select('policies trendGrid newInCards').lean(),
+  ]);
+
+  const storeName = settings?.storeName || 'ShopAssist AI';
+  const catalogLines = products.map((p) => {
+    const cat = (p.category as unknown as { name?: string })?.name || '';
+    return `- ${p.name} (SKU: ${p.sku}, Category: ${cat}, Price: Rs.${p.price}${p.comparePrice ? ` was Rs.${p.comparePrice}` : ''}, Colors: ${(p.colors || []).join('/')}, Sizes: ${(p.sizes || []).join('/')}, Material: ${p.material || 'N/A'}, InStock: ${p.stock})`;
+  });
+
+  const policyLines = (storeContent?.policies || []).map(
+    (pol) => `- [${pol.section}] ${pol.summary}`
+  );
+
+  return {
+    settings,
+    categories,
+    products: products as unknown as LiveProductRecord[],
+    storeContent,
+    storeName,
+    promptContext: `Store Name: ${storeName}
+Support Email: ${settings?.supportEmail || 'wecare@shopassistai.com'}
+Support Phone: ${settings?.supportPhone || '+92 (0)42 111-738-245'}
+HQ Address: ${settings?.address || 'Lahore, Pakistan'}
+Free Shipping Threshold: Rs.${settings?.freeShippingThreshold ?? 2000} (Standard Rs.${settings?.standardShippingCost ?? 200}, Express Rs.${settings?.expressShippingCost ?? 450})
+Payment Methods: ${settings?.stripeEnabled !== false ? 'Stripe Credit/Debit Cards (Visa & Mastercard)' : ''}${settings?.stripeEnabled !== false && settings?.codEnabled !== false ? ' and ' : ''}${settings?.codEnabled !== false ? 'Cash on Delivery (COD)' : ''}
+Active Promo Code: WELCOME10 (10% discount on cart/checkout)
+Return Window: ${settings?.returnWindowDays ?? 30} days (Fragrances and intimate apparel non-returnable unless damaged/defective)
+Active Categories: ${categories.map((c) => `${c.name} (/category/${c.slug})`).join(', ')}
+
+LIVE MONGODB PRODUCT CATALOG:
+${catalogLines.join('\n')}
+
+STORE POLICIES & FAQS FROM MONGODB:
+${policyLines.join('\n')}`,
+  };
+}
+
+function formatProductDetailsAnswer(p: LiveProductRecord): string {
+  const discountInfo =
+    p.comparePrice && p.comparePrice > p.price
+      ? ` *(Special Offer: was Rs. ${p.comparePrice.toLocaleString()}, ${Math.round(((p.comparePrice - p.price) / p.comparePrice) * 100)}% off)*`
+      : '';
+  const stockText = p.stock > 0 ? `In Stock (${p.stock} available)` : 'Out of Stock';
+  return [
+    `**${p.name}**${p.category?.name ? ` · ${p.category.name}` : ''}`,
+    `• **Price:** Rs. ${p.price.toLocaleString()}${discountInfo}`,
+    `• **Availability:** ${stockText}`,
+    p.sizes?.length ? `• **Sizes:** ${p.sizes.join(', ')}` : '',
+    p.colors?.length ? `• **Colors:** ${p.colors.join(', ')}` : '',
+    p.material ? `• **Material / Notes:** ${p.material}` : '',
+    p.careInstructions ? `• **Care:** ${p.careInstructions}` : '',
+    p.description ? `\n${p.description}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export async function processAIChat(params: {
+  message: string;
+  sessionId: string;
+  userId?: string;
+  userEmail?: string;
+  userName?: string;
+  orderNumberContext?: string;
+  history?: { role: 'user' | 'assistant'; content: string }[];
+}): Promise<AIProcessResult> {
+  const msg = params.message.trim();
+  const lower = msg.toLowerCase();
+  const sources: AISource[] = [];
+  const actionsTaken: string[] = [];
+
+  const liveCtx = await buildLiveStoreContextText();
+  const storeName = liveCtx.storeName;
+  const returnWindowDays = liveCtx.settings?.returnWindowDays ?? 30;
+  const detectedOrderNumber = extractOrderNumber(msg) || null;
+  const activeOrderContext = detectedOrderNumber || params.orderNumberContext || null;
+
+  // 1. Explicit Escalation / Human Agent Request
+  const wantsHuman =
+    /\b(talk to (?:a |an )?(?:human|agent|person|representative|manager|supervisor|someone)|speak (?:to|with) (?:a |an )?(?:human|agent|person|representative|manager|supervisor|someone)|connect me (?:to|with)|escalate|open (?:a |support )?ticket|create (?:a |support )?ticket|file (?:a )?complaint|real person|human support|support specialist)\b/i.test(
+      lower
+    ) ||
+    (/\b(my order|my parcel|my package|received|arrived)\b/i.test(lower) &&
+      /\b(damaged|defective|broken|wrong item|missing item)\b/i.test(lower) &&
+      !/\b(policy|eligible|can i|what if|rules)\b/i.test(lower));
+
+  // 2. Policy vs Action classification for Returns & Tracking
+  const isAskingReturnPolicy =
+    /\b(return policy|refund policy|exchange policy|returns? & refunds?|shipping (?:and|&) .*returns?|view returns?|how long.*refund|can i return|do you accept (?:returns|exchanges)|are (?:perfumes|fragrances|sale items?).*returnable|return window|return eligibility|non[- ]returnable|how (?:do|can) i (?:return|exchange|get a refund))\b/i.test(
+      lower
+    ) && !/\bstart\b|\binitiate\b|\bprocess\b|\bmy order\b/i.test(lower);
+
+  const wantsReturnAction =
+    !isAskingReturnPolicy &&
+    ((Boolean(detectedOrderNumber) && /\b(return|refund|exchange|send back|money back)\b/i.test(lower)) ||
+      /\b(i want to return|i'd like to return|need to return|return my order|initiate (?:a )?return|start (?:a )?return|request (?:a )?(?:return|refund)|process (?:a )?(?:return|refund)|refund my order|send back my order)\b/i.test(
+        lower
+      ));
+
+  const isAskingHowToTrack =
+    /\bhow (?:can|do) i track\b/i.test(lower) && !detectedOrderNumber;
+
+  const wantsTrackingStatus =
+    !wantsReturnAction &&
+    !isAskingHowToTrack &&
+    (Boolean(detectedOrderNumber) ||
+      /\b(where is my order|track my order|track (?:an )?order|my order status|check (?:my )?order|order status|not arrived|has not arrived|delivery status|when will my order|my shipment|my package)\b/i.test(
+        lower
+      ));
+
+  const wantsAddressChange =
+    /\b(change|update|modify|edit).*(delivery address|shipping address|my address|order address)\b/i.test(lower);
+
+  const wantsCancelInfo =
+    /\b(cancel(?:lation)?)\b/i.test(lower) && /\b(order|purchase|item|how)\b/i.test(lower);
+
+  // Strict store/website domain classification (avoids false positives on math/science/off-topic questions)
+  const storeCatalogTerms =
+    /\b(khaddar|velvet|marina|dobby|cambric|cotton|satin|bedford|unstitched|blazer|coat|sweater|cardigan|dress|peshwas|pants|trouser|shirt|shawls?|perfume|fragrance|scent|mist|rouge|echo|matcha|no\.?\s*9|west|ready to wear|pret|collection|shopassist|outfit|wear|suit|2-piece|3-piece|2pc|3pc)\b/i;
+  const storeActionTerms =
+    /\b(recommend|suggest|shipping|delivery|courier|payment|pay|stripe|visa|mastercard|cod|cash on delivery|coupon|promo|welcome10|contact|phone|email|address|store location|website|account|login|register|cart|bag|checkout|wishlist|policy|policies|faq|size guide|size chart|what sizes|catalog|category|categories|in stock|out of stock|cheapest|most expensive|new arrivals?|trending|special offers?|on sale|compare price)\b/i;
+  const catalogQueryPhrasing =
+    /\b(do you (have|sell|carry|offer)|what (products|items|suits|clothes|dresses|fragrances|sizes|colors)|show me|price of|how much (is|are|for)|anything under|under rs\.?|below rs\.?|rs\.?\s*\d+|pkr\s*\d+)\b/i;
+
+  const isWebsiteRelated =
+    wantsHuman ||
+    wantsReturnAction ||
+    isAskingReturnPolicy ||
+    wantsTrackingStatus ||
+    isAskingHowToTrack ||
+    wantsAddressChange ||
+    wantsCancelInfo ||
+    storeCatalogTerms.test(lower) ||
+    storeActionTerms.test(lower) ||
+    catalogQueryPhrasing.test(lower) ||
+    (/\b(it|this|that|first one|second one)\b/i.test(lower) &&
+      /\b(price|cost|size|sizes|color|colors|stock|available|material|detail|more)\b/i.test(lower) &&
+      Boolean(resolveReferencedProductFromHistory(liveCtx.products, params.history)));
+
+  // --- HANDLE EXPLICIT ESCALATION ---
+  if (wantsHuman) {
+    const order = await lookupOrder(activeOrderContext, params.userId, params.userEmail);
+    const ticketNumber = `TKT-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
+    const summaryText = [
+      ...(params.history || []).slice(-4).map((m) => `${m.role.toUpperCase()}: ${m.content}`),
+      `USER: ${msg}`,
+    ].join('\n');
+
+    await Ticket.create({
+      ticketNumber,
+      user: params.userId || undefined,
+      guestEmail:
+        params.userEmail ||
+        order?.guestEmail ||
+        liveCtx.settings?.supportEmail ||
+        'wecare@shopassistai.com',
+      guestName: params.userName || order?.shippingAddress?.name || 'Store Visitor',
+      subject: order ? `Support Escalation — Order ${order.orderNumber}` : `Customer Support Escalation`,
+      category: order ? 'order' : 'general',
+      status: 'open',
+      priority: /urgent|damaged|fraud|angry|wrong/i.test(lower) ? 'high' : 'medium',
+      relatedOrder: order?._id,
+      aiSessionId: params.sessionId,
+      messages: [
+        {
+          sender: 'ai',
+          content: `Conversation summary escalated by ${storeName} AI:\n\n${summaryText}`,
+          timestamp: new Date(),
+        },
+      ],
+    });
+
+    actionsTaken.push(`create_ticket:${ticketNumber}`);
+    const notifyEmail = params.userEmail || order?.guestEmail || order?.shippingAddress?.email;
+    if (notifyEmail) {
+      await sendStoreEmail({
+        to: notifyEmail,
+        subject: `Support Ticket Created (${ticketNumber}) | ${storeName}`,
+        type: 'ticket_created',
+        referenceNumber: ticketNumber,
+        orderNumber: order?.orderNumber,
+        title: 'Support Ticket Created',
+        subtitle: `Reference ${ticketNumber} has been assigned to our support team.`,
+        bodyHtml: `<p>Our customer care specialist has received your conversation summary and will follow up shortly.</p>`,
+      });
+    }
+
+    return {
+      reply: `I understand this requires personal attention from our specialist team. I've escalated your case and created Support Ticket **${ticketNumber}** with a summary of our conversation${
+        order ? ` linked to Order **${order.orderNumber}**` : ''
+      }.\n\nOur support desk (${liveCtx.settings?.supportEmail || 'wecare@shopassistai.com'}) will follow up shortly.`,
+      intent: 'escalation',
+      sources: [{ type: 'faq', title: `${storeName} Support Desk`, url: '/contact' }],
+      actionsTaken,
+      ticketNumber,
+      orderData: order ? formatOrderSummary(order) : undefined,
+      followUpSuggestions: ['Track an order', 'Browse Ready to Wear', 'View Shipping & Returns'],
+      escalated: true,
+      resolved: false,
+    };
+  }
+
+  // --- HANDLE RETURN / REFUND ACTION ---
+  if (wantsReturnAction) {
+    const dbPolicies = await getPoliciesFromDB('returns');
+    dbPolicies.slice(0, 2).forEach((p) => sources.push({ type: 'policy', title: p.title, url: `/policies/${p.slug}` }));
+
+    let targetOrderNum = activeOrderContext;
+    if (!targetOrderNum) {
+      const latestOrder = await lookupOrder(null, params.userId, params.userEmail);
+      if (latestOrder) targetOrderNum = latestOrder.orderNumber;
+    }
+
+    if (!targetOrderNum) {
+      return {
+        reply: `I can verify your **${returnWindowDays}-day** return eligibility and initiate a return right away. Please share your **Order Number** (for example \`SA-2026-1002\`), or visit our self-service **Returns Portal** (\`/returns\`).`,
+        intent: 'return_request',
+        sources: sources.length > 0 ? sources : [{ type: 'policy', title: 'Returns & Exchanges', url: '/policies/returns' }],
+        actionsTaken,
+        followUpSuggestions: ['View Return Policy', 'Track my order', 'Talk to support specialist'],
+        escalated: false,
+        resolved: false,
+      };
+    }
+
+    const result = await createReturnWorkflow({
+      orderNumber: targetOrderNum,
+      reason: msg,
+      returnWindowDays,
+      storeName,
+      userId: params.userId,
+      email: params.userEmail,
+    });
+
+    if (result.returnData) {
+      actionsTaken.push(`create_return:${result.returnData.returnNumber}`);
+      if (result.returnData.refundReference) {
+        actionsTaken.push(`initiate_refund:${result.returnData.refundReference}`);
+      }
+    }
+
+    return {
+      reply: result.reasonMessage,
+      intent: 'return_request',
+      sources,
+      actionsTaken,
+      returnData: result.returnData,
+      followUpSuggestions: result.eligible
+        ? ['Track another order', 'Browse Ready to Wear', 'Talk to support specialist']
+        : ['Talk to support specialist', 'Track my order', 'View Return Policy'],
+      escalated: false,
+      resolved: result.eligible,
+    };
+  }
+
+  // --- HANDLE ADDRESS CHANGE ---
+  if (wantsAddressChange) {
+    const dbShipping = await getPoliciesFromDB('shipping');
+    const addrPolicy = dbShipping.find((p) => p.id === 'shipping-2') || dbShipping[0];
+    if (addrPolicy) {
+      sources.push({ type: 'policy', title: addrPolicy.title, url: '/policies/shipping' });
+    }
+    const order = await lookupOrder(activeOrderContext, params.userId, params.userEmail);
+
+    if (!order) {
+      return {
+        reply: `${addrPolicy?.summary || 'Delivery addresses can be updated before dispatch.'}\n\nPlease share your **Order Number** so I can check whether your parcel can still be updated directly on the Order Tracking page.`,
+        intent: 'shipping_policy',
+        sources,
+        actionsTaken,
+        followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
+        escalated: false,
+        resolved: true,
+      };
+    }
+
+    if (['pending', 'confirmed'].includes(order.status)) {
+      actionsTaken.push(`address_change_eligible:${order.orderNumber}`);
+      return {
+        reply: `Good news! Order **${order.orderNumber}** is currently **${order.status.toUpperCase()}** and has not shipped yet. Your current address (*${order.shippingAddress.street}, ${order.shippingAddress.city}*) can be updated directly on the Order Tracking page.`,
+        intent: 'order_tracking',
+        sources,
+        actionsTaken,
+        orderData: formatOrderSummary(order),
+        followUpSuggestions: ['View Shipping & Returns', 'Talk to support specialist'],
+        escalated: false,
+        resolved: true,
+      };
+    }
+
+    return {
+      reply: `Order **${order.orderNumber}** is already **${order.status.toUpperCase()}**${
+        order.trackingNumber ? ` (Tracking: ${order.trackingNumber})` : ''
+      }. Since it has moved past the pre-dispatch stage, please connect with our support team so we can request a courier redirection.`,
+      intent: 'shipping_policy',
+      sources,
+      actionsTaken,
+      orderData: formatOrderSummary(order),
+      followUpSuggestions: ['Talk to support specialist', 'View Shipping Policy'],
+      escalated: false,
+      resolved: true,
+    };
+  }
+
+  // --- HANDLE "HOW CAN I TRACK MY ORDER?" ---
+  if (isAskingHowToTrack) {
+    const latestOrder = params.userId || params.userEmail ? await lookupOrder(null, params.userId, params.userEmail) : null;
+    const baseGuide =
+      `You can track your order anytime in three ways:\n` +
+      `1. **Track Order Page** — Open Track Order, enter your **Order Number** (e.g., \`SA-2026-1001\`) and checkout **Email Address** to see live courier status.\n` +
+      `2. **Your Account** — Sign in and open **Profile & Orders** for full order history and status updates.\n` +
+      `3. **Right Here in Chat** — Paste your order number here and I’ll check it live from MongoDB!`;
+
+    if (latestOrder) {
+      const summary = formatOrderSummary(latestOrder);
+      actionsTaken.push(`track_order:${latestOrder.orderNumber}`);
+      return {
+        reply: `${baseGuide}\n\nI also checked your most recent order **${summary.orderNumber}** — status is **${summary.status.toUpperCase()}** (${summary.carrier || 'TCS Express'}: \`${summary.trackingNumber || 'Pending'}\`).`,
+        intent: 'order_tracking',
+        sources: [{ type: 'order', title: `Order ${latestOrder.orderNumber}`, url: `/track-order?order=${latestOrder.orderNumber}` }],
+        actionsTaken,
+        orderData: summary,
+        followUpSuggestions: ['View Shipping & Returns', 'Browse Ready to Wear'],
+        escalated: false,
+        resolved: true,
+      };
+    }
+
+    return {
+      reply: baseGuide,
+      intent: 'order_tracking',
+      sources: [{ type: 'policy', title: 'Shipping & Order Tracking', url: '/track-order' }],
+      actionsTaken: ['tracking_guide'],
+      followUpSuggestions: ['View Shipping & Returns', 'Browse Ready to Wear'],
+      escalated: false,
+      resolved: true,
+    };
+  }
+
+  // --- HANDLE LIVE ORDER STATUS TRACKING ---
+  if (wantsTrackingStatus) {
+    const dbShipping = await getPoliciesFromDB('shipping');
+    if (dbShipping[0]) {
+      sources.push({ type: 'policy', title: dbShipping[0].title, url: '/policies/shipping' });
+    }
+
+    const order = await lookupOrder(activeOrderContext, params.userId, params.userEmail);
+    if (!order && !activeOrderContext) {
+      return {
+        reply:
+          'I can pull up live courier status and delivery updates directly from MongoDB! Please share your **Order Number** (such as `SA-2026-1001`), or sign in to your account.',
+        intent: 'order_tracking',
+        sources,
+        actionsTaken,
+        followUpSuggestions: ['How can I track my order?', 'View Shipping Policy', 'Talk to support specialist'],
+        escalated: false,
+        resolved: false,
+      };
+    }
+
+    if (!order) {
+      return {
+        reply: `I couldn't find an order matching **${activeOrderContext || 'your account'}**. Please double-check the order number from your confirmation email, or open the Track Order page.`,
+        intent: 'order_tracking',
+        sources,
+        actionsTaken,
+        followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
+        escalated: false,
+        resolved: false,
+      };
+    }
+
+    const summary = formatOrderSummary(order);
+    actionsTaken.push(`track_order:${order.orderNumber}`);
+    sources.push({
+      type: 'order',
+      title: `Order ${order.orderNumber}`,
+      url: `/track-order?order=${order.orderNumber}`,
+    });
+
+    let reply = '';
+    if (summary.isDelayed) {
+      reply = `Live status for Order **${summary.orderNumber}** (placed ${summary.orderDate}):\n\n**Status:** ${summary.status.toUpperCase()} — **Transit Delay**\n**Courier & Tracking:** ${summary.carrier || 'TCS Express'} (${summary.trackingNumber || 'Pending'})\n**Original Estimated Delivery:** ${summary.estimatedDelivery}\n\n${
+        order.notes ? `**Courier Note:** ${order.notes}\n\n` : ''
+      }Your parcel is in transit. Let me know if you'd like to talk to a support specialist for priority follow-up.`;
+    } else if (summary.status === 'delivered') {
+      reply = `Order **${summary.orderNumber}** was **DELIVERED**${
+        order.deliveredAt ? ` on ${new Date(order.deliveredAt).toDateString()}` : ''
+      } via ${summary.carrier || 'TCS Express'} (${summary.trackingNumber || 'N/A'}).\n\nEligible items may be returned or exchanged within **${returnWindowDays} days** of delivery.`;
+    } else {
+      reply = `Live tracking for Order **${summary.orderNumber}**:\n\n**Status:** ${summary.status.toUpperCase()}\n**Order Date:** ${summary.orderDate}\n**Tracking:** ${summary.trackingNumber || 'Pending assignment'} (${summary.carrier || 'TCS Express'})\n**Estimated Delivery:** ${summary.estimatedDelivery || '3–5 working days'}`;
+    }
+
+    return {
+      reply,
+      intent: 'order_tracking',
+      sources,
+      actionsTaken,
+      orderData: summary,
+      followUpSuggestions:
+        summary.status === 'delivered'
+          ? [`Return order ${summary.orderNumber}`, 'Browse Ready to Wear']
+          : summary.isDelayed
+          ? ['Talk to support specialist', 'View Shipping Policy']
+          : ['Change delivery address', 'View Return Policy'],
+      escalated: false,
+      resolved: true,
+    };
+  }
+
+  // --- PREPARE PRODUCT & POLICY MATCHES ---
+  const catalogResult = isWebsiteRelated
+    ? searchCatalogProducts(msg, liveCtx.products, liveCtx.categories, params.history)
+    : { matches: [], exactFollowUpMatch: null, specificSearchMissed: false, budget: {}, saleRequested: false };
+
+  const matchedPolicies = isWebsiteRelated ? await matchPoliciesFromDB(msg) : [];
+  const budget = catalogResult.budget.max;
+
+  // --- OPTIONAL OPENAI GPT-4o-mini WHEN CONFIGURED ---
+  if (process.env.OPENAI_API_KEY) {
+    try {
+      const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+      const completion = await openai.chat.completions.create({
+        model: 'gpt-4o-mini',
+        temperature: isWebsiteRelated ? 0.2 : 0.4,
+        max_tokens: 380,
+        messages: [
+          {
+            role: 'system',
+            content: `You are ${liveCtx.settings?.aiBotName || 'ShopAssist AI'}, the helpful assistant for ${storeName}, connected live to MongoDB.
+
+LIVE DATABASE CONTEXT:
+${liveCtx.promptContext}
+
+STRICT INSTRUCTIONS:
+1. Answer the user's actual question directly and accurately first.
+2. For store, product, pricing, promo code (WELCOME10), shipping, return policy, sizing, or contact questions: cite ONLY verified facts from LIVE DATABASE CONTEXT above. If an item/budget doesn't exist in the catalog, state that clearly instead of guessing.
+3. For general knowledge, math, science, or coding questions unrelated to the store: answer the user's question accurately, concisely, and clearly.`,
+          },
+          ...(params.history || []).slice(-6).map((h) => ({
+            role: h.role as 'user' | 'assistant',
+            content: h.content,
+          })),
+          { role: 'user', content: msg },
+        ],
+      });
+
+      const aiText = completion.choices[0]?.message?.content?.trim();
+      if (aiText) {
+        const cards = catalogResult.matches.map(toProductCard);
+        if (cards.length > 0) {
+          actionsTaken.push(`recommend_products:count=${cards.length}`);
+          sources.push({ type: 'product', title: `${storeName} Live Catalog`, url: '/products' });
+        }
+        if (matchedPolicies.length > 0) {
+          matchedPolicies.slice(0, 2).forEach((p) =>
+            sources.push({
+              type: 'policy',
+              title: p.title,
+              url: p.slug === 'faq' ? '/faq' : `/policies/${p.slug}`,
+            })
+          );
+          actionsTaken.push(`policy_lookup:${matchedPolicies.map((p) => p.id).join(',')}`);
+        }
+        if (sources.length === 0) {
+          sources.push({ type: 'faq', title: `${storeName} Assistant`, url: '/faq' });
+        }
+        actionsTaken.push(isWebsiteRelated ? 'openai_store_answer' : 'openai_general_answer');
+
+        return {
+          reply: aiText,
+          intent: cards.length > 0 ? 'product_recommendation' : matchedPolicies.length > 0 ? 'policy_inquiry' : isWebsiteRelated ? 'general_inquiry' : 'general_knowledge',
+          sources,
+          actionsTaken,
+          suggestedProducts: cards.length > 0 ? cards : undefined,
+          followUpSuggestions: isWebsiteRelated
+            ? ['Browse Ready to Wear', 'Show Fragrances', 'View Shipping & Returns']
+            : ['Winter Khaddar under Rs. 8,000', 'Show Fragrances', 'Track an Order'],
+          escalated: false,
+          resolved: true,
+        };
+      }
+    } catch (err) {
+      console.warn('OpenAI fallback triggered:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  // --- DETERMINISTIC ACCURATE STORE ANSWERS (NO FALSE MATCHES) ---
+
+  // A. Direct follow-up about a previously shown/mentioned product ("what sizes does it come in?")
+  if (catalogResult.exactFollowUpMatch) {
+    const p = catalogResult.exactFollowUpMatch;
+    actionsTaken.push(`product_followup:${p.sku}`);
+    sources.push({ type: 'product', title: p.name, url: `/products/${p.slug}` });
+    return {
+      reply: formatProductDetailsAnswer(p),
+      intent: 'product_recommendation',
+      sources,
+      actionsTaken,
+      suggestedProducts: [toProductCard(p)],
+      followUpSuggestions: ['Show similar Ready to Wear', 'View Shipping & Returns', 'How can I track my order?'],
+      escalated: false,
+      resolved: true,
+    };
+  }
+
+  // B. Store Policy / Utility / Info Queries (handled BEFORE generic product cards!)
+  const hasSpecificNamedProduct =
+    catalogResult.matches.length === 1 &&
+    (lower.includes(catalogResult.matches[0].name.toLowerCase()) ||
+      lower.includes(catalogResult.matches[0].sku.toLowerCase()) ||
+      catalogResult.matches[0].name
+        .toLowerCase()
+        .split(/\s+/)
+        .some((w) => w.length >= 4 && !STOPWORDS.has(w) && lower.includes(w)));
+
+  const lowerWithoutCod = lower.replace(/\bcash on delivery\b/gi, '');
+  const wantsShippingInfo = /\b(shipping|delivery|courier|free shipping|shipping cost|shipping fee|delivery charges|express|how long.*deliver)\b/i.test(lowerWithoutCod);
+  const wantsPaymentInfo = /\b(payment|pay|stripe|credit card|debit card|visa|mastercard|cod|cash on delivery)\b/i.test(lower);
+  const wantsPromoInfo = /\b(coupon|promo ?code|voucher|discount code|welcome10)\b/i.test(lower);
+  const wantsSizeCareInfo =
+    !hasSpecificNamedProduct &&
+    /\b(size guide|size chart|what sizes|sizing|measurements|unstitched.*piece|fabric care|wash|dry clean|how to wash)\b/i.test(
+      lower
+    );
+  const wantsPrivacyInfo = /\b(privacy|data security|card safe|personal data)\b/i.test(lower);
+  const wantsContactInfo = /\b(contact|phone|hotline|support email|where are you|store address|flagship|head office|location)\b/i.test(lower);
+  const wantsCategoryOverview = /\b(what do you sell|what categories|all categories|list categories|catalog overview|store overview|what products do you have)\b/i.test(lower);
+  const wantsFaqOverview = /\bfaq|faqs|frequently asked\b/i.test(lower);
+
+  const infoSections: string[] = [];
+  const infoPolicies: PolicyDocument[] = [];
+  const allDbPolicies = matchedPolicies.length > 0 ? matchedPolicies : await getPoliciesFromDB();
+
+  if (wantsShippingInfo) {
+    const threshold = liveCtx.settings?.freeShippingThreshold ?? 2000;
+    const std = liveCtx.settings?.standardShippingCost ?? 200;
+    const exp = liveCtx.settings?.expressShippingCost ?? 450;
+    infoSections.push(
+      `**Shipping & Delivery Rates:**\n• **Free Standard Shipping** on orders of **Rs. ${threshold.toLocaleString()}+**\n• **Standard Shipping:** **Rs. ${std.toLocaleString()}** for orders under Rs. ${threshold.toLocaleString()} (**3–5 working days** in Lahore, Karachi, Islamabad; **5–7 working days** nationwide)\n• **Express Delivery:** **Rs. ${exp.toLocaleString()}** (**1–2 working days**)`
+    );
+    const sp = allDbPolicies.find((p) => p.id === 'shipping-1');
+    if (sp) infoPolicies.push(sp);
+  }
+
+  if (isAskingReturnPolicy) {
+    const rp = allDbPolicies.find((p) => p.id === 'returns-1');
+    const rfp = allDbPolicies.find((p) => p.id === 'refund-1');
+    infoSections.push(
+      `**Return, Exchange & Refund Policy (${returnWindowDays}-Day Window):**\n• Eligible items may be returned or exchanged within **${returnWindowDays} days** of delivery (unworn, unwashed, original tags & packaging intact).\n• **Exceptions:** Fragrances and intimate apparel are **non-returnable** unless received damaged or defective.\n• **Refund Timeline:** Approved **Stripe card** refunds process within **5–7 business days**; **COD** orders refund via bank transfer or store credit.\n• Start a request anytime on the **Returns Portal** (\`/returns\`) or share your order number here.`
+    );
+    if (rp) infoPolicies.push(rp);
+    if (rfp) infoPolicies.push(rfp);
+  }
+
+  if (wantsPaymentInfo) {
+    const stripeOn = liveCtx.settings?.stripeEnabled !== false;
+    const codOn = liveCtx.settings?.codEnabled !== false;
+    const methods = [
+      stripeOn ? '**Credit / Debit Cards via Stripe** (Visa & Mastercard — encrypted, never stored on our servers)' : '',
+      codOn ? '**Cash on Delivery (COD)** nationwide across Pakistan' : '',
+    ]
+      .filter(Boolean)
+      .join('\n• ');
+    infoSections.push(`**Accepted Payment Methods:**\n• ${methods || 'Contact customer care for payment options.'}`);
+    const pp = allDbPolicies.find((p) => p.id === 'faq-2');
+    if (pp) infoPolicies.push(pp);
+  }
+
+  if (wantsPromoInfo) {
+    const saleItems = liveCtx.products.filter((p) => p.comparePrice && p.comparePrice > p.price);
+    infoSections.push(
+      `**Promo Codes & Discounts:**\n• Apply code **\`WELCOME10\`** in your Cart or at Checkout for **10% off** your order.${
+        saleItems.length > 0 ? `\n• We also have **${saleItems.length}** discounted item(s) under **Special Offers** (up to 50% off).` : ''
+      }`
+    );
+  }
+
+  if (wantsCancelInfo && !wantsTrackingStatus) {
+    const cp = allDbPolicies.find((p) => p.id === 'faq-1');
+    infoSections.push(
+      `**Order Cancellation:**\n${cp?.summary || 'Orders can be cancelled directly from your Account or Order Tracking page while the status is Pending or Confirmed. After dispatch, request a return once delivered.'}`
+    );
+    if (cp) infoPolicies.push(cp);
+  }
+
+  if (wantsSizeCareInfo) {
+    const fp = allDbPolicies.find((p) => p.id === 'faq-3');
+    infoSections.push(
+      `**Sizing & Fabric Care:**\n• **Ready to Wear & WEST:** Sizes **XS, S, M, L, XL**.\n• **Unstitched:** **3-Piece (3PC)** fabric kits (shirt fabric, dyed trouser & shawl/dupatta).\n• **Fragrances:** ` + '`100ml`' + ` Eau de Parfum & ` + '`150ml`' + ` Fine Body Mists.\n• ${fp?.summary || 'Check individual product tabs for specific wash/dry-clean care notes.'}`
+    );
+    if (fp) infoPolicies.push(fp);
+  }
+
+  if (wantsPrivacyInfo) {
+    const prp = allDbPolicies.find((p) => p.id === 'privacy-1');
+    if (prp) {
+      infoSections.push(`**${prp.section}:**\n${prp.summary}`);
+      infoPolicies.push(prp);
+    }
+  }
+
+  if (wantsContactInfo) {
+    infoSections.push(
+      `**${storeName} Customer Care:**\n• **Email:** ${liveCtx.settings?.supportEmail || 'wecare@shopassistai.com'}\n• **Phone:** ${liveCtx.settings?.supportPhone || '+92 (0)42 111-738-245'}\n• **Address:** ${liveCtx.settings?.address || 'Lahore, Pakistan'}`
+    );
+  }
+
+  if (wantsCategoryOverview) {
+    const inStock = liveCtx.products.filter((p) => p.stock > 0);
+    const prices = inStock.map((p) => p.price);
+    const minP = prices.length ? Math.min(...prices) : 0;
+    const maxP = prices.length ? Math.max(...prices) : 0;
+    const catLines = liveCtx.categories
+      .map((c) => {
+        const count = inStock.filter((p) => String(p.category?._id || '') === String(c._id)).length;
+        return `• **${c.name}** (${count} items in stock) — ${c.description || ''}`;
+      })
+      .join('\n');
+    infoSections.push(
+      `**${storeName} Live Catalog (${inStock.length} items in stock, Rs. ${minP.toLocaleString()} – Rs. ${maxP.toLocaleString()}):**\n${catLines}`
+    );
+  }
+
+  if (wantsFaqOverview && infoSections.length === 0) {
+    const topFaqs = allDbPolicies.slice(0, 4);
+    topFaqs.forEach((p) => {
+      infoSections.push(`**${p.section}:** ${p.summary}`);
+      infoPolicies.push(p);
+    });
+  }
+
+  if (infoSections.length > 0) {
+    const uniquePolicies = Array.from(new Map(infoPolicies.map((p) => [p.id, p])).values());
+    uniquePolicies.forEach((p) =>
+      sources.push({
+        type: 'policy',
+        title: p.title,
+        url: p.slug === 'faq' ? '/faq' : `/policies/${p.slug}`,
+      })
+    );
+    if (sources.length === 0) {
+      sources.push({ type: 'faq', title: `${storeName} Store Info`, url: '/contact' });
+    }
+    actionsTaken.push(`store_info:${uniquePolicies.map((p) => p.id).join(',') || 'settings'}`);
+
+    return {
+      reply: infoSections.join('\n\n'),
+      intent: isAskingReturnPolicy ? 'return_policy' : wantsShippingInfo ? 'shipping_policy' : 'policy_inquiry',
+      sources,
+      actionsTaken,
+      suggestedProducts: wantsPromoInfo ? liveCtx.products.filter((p) => p.comparePrice && p.comparePrice > p.price).slice(0, 4).map(toProductCard) : undefined,
+      followUpSuggestions: ['Recommend Khaddar under Rs. 8,000', 'Show Fragrances', 'How can I track my order?'],
+      escalated: false,
+      resolved: true,
+    };
+  }
+
+  // C. Product / Price / Attribute Search
+  const asksSpecificDetails = /\b(how much|price of|what size|what sizes|what color|what colors|material|fabric|details|tell me about|is .* in stock)\b/i.test(lower);
+
+  if (catalogResult.matches.length > 0) {
+    const cards = catalogResult.matches.map(toProductCard);
+    actionsTaken.push(`recommend_products:count=${cards.length}`);
+    sources.push({ type: 'product', title: `${storeName} Live Catalog`, url: '/products' });
+
+    if (asksSpecificDetails && catalogResult.matches.length === 1) {
+      return {
+        reply: formatProductDetailsAnswer(catalogResult.matches[0]),
+        intent: 'product_recommendation',
+        sources,
+        actionsTaken,
+        suggestedProducts: cards,
+        followUpSuggestions: ['What sizes does it come in?', 'View Shipping & Returns', `Browse ${catalogResult.matches[0].category?.name || 'Ready to Wear'}`],
+        escalated: false,
+        resolved: true,
+      };
+    }
+
+    const summaryLines = catalogResult.matches
+      .map((p) => {
+        const was = p.comparePrice && p.comparePrice > p.price ? ` (was Rs. ${p.comparePrice.toLocaleString()})` : '';
+        return `• **${p.name}** — Rs. ${p.price.toLocaleString()}${was} · ${p.stock} in stock${
+          p.colors?.length ? ` · ${p.colors.join('/')}` : ''
+        }`;
+      })
+      .join('\n');
+
+    const lead = budget
+      ? `Here are available in-stock recommendations within your **Rs. ${budget.toLocaleString()}** budget from **${storeName}**:`
+      : catalogResult.saleRequested
+      ? `Here are active **Special Offers** currently in stock on **${storeName}**:`
+      : `Here are matching in-stock items from **${storeName}**:`;
+
+    return {
+      reply: `${lead}\n\n${summaryLines}`,
+      intent: 'product_recommendation',
+      sources,
+      actionsTaken,
+      suggestedProducts: cards,
+      followUpSuggestions: ['Winter Khaddar under Rs. 8,000', 'Show Fragrances', 'View Shipping & Returns'],
+      escalated: false,
+      resolved: true,
+    };
+  }
+
+  // Honest message when user specifically searched for a product/price/category that has 0 matches in MongoDB
+  if (catalogResult.specificSearchMissed || isWebsiteRelated) {
+    const inStock = liveCtx.products.filter((p) => p.stock > 0);
+    const prices = inStock.map((p) => p.price);
+    const minPrice = prices.length ? Math.min(...prices) : 0;
+    const catNames = liveCtx.categories.map((c) => `**${c.name}**`).join(', ');
+    actionsTaken.push('catalog_no_exact_match');
+    sources.push({ type: 'product', title: `${storeName} Live Catalog`, url: '/products' });
+
+    return {
+      reply: budget
+        ? `I checked our live MongoDB inventory and couldn't find any in-stock items matching your criteria under **Rs. ${budget.toLocaleString()}**. Currently, in-stock prices start at **Rs. ${minPrice.toLocaleString()}** across ${catNames}.`
+        : `I checked our live MongoDB catalog and didn't find an exact match for that item right now. You can browse our active collections across ${catNames} (starting from **Rs. ${minPrice.toLocaleString()}**), or ask me for **Khaddar**, **Velvet**, **WEST coats/blazers**, or **Fragrances**.`,
+      intent: 'product_recommendation',
+      sources,
+      actionsTaken,
+      followUpSuggestions: ['Browse Ready to Wear', 'Show Fragrances', 'Winter Khaddar under Rs. 8,000'],
+      escalated: false,
+      resolved: true,
+    };
+  }
+
+  // D. General Knowledge, Math, Unit Conversions & Everyday Assistant
+  const featuredFirst = liveCtx.products[0]?.name;
+  const general = answerDeterministicGeneralQuestion(msg, storeName, featuredFirst);
+  actionsTaken.push(general.isFactualOrGreeting ? 'general_accurate_reply' : 'general_unconfigured_llm');
+  sources.push({ type: 'faq', title: `${storeName} Assistant`, url: '/faq' });
+
+  return {
+    reply: general.reply,
+    intent: general.isFactualOrGreeting ? 'general_knowledge' : 'unanswered_general',
+    sources,
+    actionsTaken,
+    followUpSuggestions: ['Recommend Khaddar under Rs. 8,000', 'Show Fragrances', 'How can I track my order?'],
+    escalated: false,
+    resolved: general.isFactualOrGreeting,
+  };
+}

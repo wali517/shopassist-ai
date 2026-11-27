@@ -1,0 +1,69 @@
+import NextAuth from 'next-auth';
+import CredentialsProvider from 'next-auth/providers/credentials';
+import bcrypt from 'bcryptjs';
+import connectDB from '@/lib/mongodb';
+import User from '@/lib/models/User';
+
+export const { handlers, auth, signIn, signOut } = NextAuth({
+  trustHost: true,
+  providers: [
+    CredentialsProvider({
+      name: 'credentials',
+      credentials: {
+        email: { label: 'Email', type: 'email' },
+        password: { label: 'Password', type: 'password' },
+      },
+      async authorize(credentials) {
+        if (!credentials?.email || !credentials?.password) return null;
+
+        await connectDB();
+        const user = await User.findOne({ email: String(credentials.email).toLowerCase().trim() }).select('+password');
+        if (!user || user.isActive === false) return null;
+
+        const isValid = await bcrypt.compare(String(credentials.password), user.password);
+        if (!isValid) return null;
+
+        return {
+          id: user._id.toString(),
+          email: user.email,
+          name: user.name,
+          role: user.role as 'customer' | 'admin',
+        };
+      },
+    }),
+  ],
+  callbacks: {
+    async jwt({ token, user }) {
+      if (user) {
+        token.id = user.id;
+        token.role = (user as { role?: 'customer' | 'admin' }).role || 'customer';
+      }
+      return token;
+    },
+    async session({ session, token }) {
+      if (token && session.user) {
+        session.user.id = String(token.id || '');
+        session.user.role = (token.role as 'customer' | 'admin') || 'customer';
+      }
+      return session;
+    },
+  },
+  pages: {
+    signIn: '/auth/login',
+  },
+  session: {
+    strategy: 'jwt',
+    maxAge: 60 * 60 * 8,
+  },
+  cookies: {
+    sessionToken: {
+      options: {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+        secure: false,
+      },
+    },
+  },
+  secret: process.env.NEXTAUTH_SECRET,
+});
