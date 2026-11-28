@@ -1,6 +1,6 @@
 import OpenAI from 'openai';
 import { differenceInDays } from 'date-fns';
-import Order from '@/lib/models/Order';
+import Order, { OrderStatus } from '@/lib/models/Order';
 import Product from '@/lib/models/Product';
 import Return from '@/lib/models/Return';
 import Ticket from '@/lib/models/Ticket';
@@ -8,7 +8,7 @@ import Category from '@/lib/models/Category';
 import StoreSettings from '@/lib/models/StoreSettings';
 import StoreContent from '@/lib/models/StoreContent';
 import { matchPoliciesFromDB, getPoliciesFromDB, PolicyDocument } from '@/lib/policies';
-import { sendReturnEmail, sendStoreEmail } from '@/lib/email';
+import { sendOrderTrackingEmail, sendReturnEmail, sendStoreEmail } from '@/lib/email';
 
 export interface AIProductCard {
   id: string;
@@ -247,26 +247,56 @@ function extractBudget(text: string): { max?: number; min?: number } {
   return {};
 }
 
-async function lookupOrder(orderNumber?: string | null, userId?: string, email?: string) {
+async function lookupOrder(
+  orderNumber?: string | null,
+  userId?: string,
+  email?: string,
+  preferStatuses?: OrderStatus[],
+  preferOverdue?: boolean
+) {
   if (orderNumber) {
     return Order.findOne({ orderNumber: new RegExp(`^${orderNumber}$`, 'i') })
       .populate('items.product', 'name slug images')
       .lean();
   }
-  if (userId) {
-    return Order.findOne({ user: userId }).sort({ createdAt: -1 }).lean();
-  }
-  if (email) {
-    return Order.findOne({
+  if (!userId && !email) return null;
+
+  const baseFilter = userId
+    ? { user: userId }
+    : {
       $or: [
-        { guestEmail: email.toLowerCase() },
-        { 'shippingAddress.email': email.toLowerCase() },
+        { guestEmail: email!.toLowerCase() },
+        { 'shippingAddress.email': email!.toLowerCase() },
       ],
+    };
+
+  if (preferStatuses && preferStatuses.length > 0) {
+    if (preferOverdue) {
+      const overdue = await Order.findOne({
+        ...baseFilter,
+        status: { $in: preferStatuses },
+        estimatedDelivery: { $lt: new Date() },
+      })
+        .sort({ estimatedDelivery: 1 })
+        .populate('items.product', 'name slug images')
+        .lean();
+      if (overdue) return overdue;
+    }
+
+    const preferred = await Order.findOne({
+      ...baseFilter,
+      status: { $in: preferStatuses },
     })
       .sort({ createdAt: -1 })
+      .populate('items.product', 'name slug images')
       .lean();
+    if (preferred) return preferred;
   }
-  return null;
+
+  return Order.findOne(baseFilter)
+    .sort({ createdAt: -1 })
+    .populate('items.product', 'name slug images')
+    .lean();
 }
 
 function formatOrderSummary(
@@ -275,8 +305,8 @@ function formatOrderSummary(
   const now = new Date();
   const isDelayed = Boolean(
     order.estimatedDelivery &&
-      new Date(order.estimatedDelivery) < now &&
-      !['delivered', 'cancelled', 'refunded'].includes(order.status)
+    new Date(order.estimatedDelivery) < now &&
+    !['delivered', 'cancelled', 'refunded'].includes(order.status)
   );
   return {
     orderNumber: order.orderNumber,
@@ -419,20 +449,20 @@ function searchCatalogProducts(
   const catTokens = new Set(
     matchedCat
       ? [
-          matchedCat.slug,
-          ...matchedCat.name.toLowerCase().split(/\s+/),
-          'rtw',
-          'pret',
-          'fragrance',
-          'fragrances',
-          'perfume',
-          'perfumes',
-          'scent',
-          'scents',
-          'western',
-          'knitwear',
-          'unstitched',
-        ]
+        matchedCat.slug,
+        ...matchedCat.name.toLowerCase().split(/\s+/),
+        'rtw',
+        'pret',
+        'fragrance',
+        'fragrances',
+        'perfume',
+        'perfumes',
+        'scent',
+        'scents',
+        'western',
+        'knitwear',
+        'unstitched',
+      ]
       : []
   );
   const searchTokens = rawTokens.filter((t) => !catTokens.has(t));
@@ -608,11 +638,10 @@ async function createReturnWorkflow(params: {
   if (order.status !== 'delivered') {
     return {
       eligible: false,
-      reasonMessage: `Order **${order.orderNumber}** is currently **${order.status.toUpperCase()}**. Returns can only be initiated once delivered. ${
-        ['pending', 'confirmed'].includes(order.status)
-          ? 'Since it has not shipped yet, you can cancel or modify it directly from the Track Order page.'
-          : `Once delivered, you have ${params.returnWindowDays} days to request a return.`
-      }`,
+      reasonMessage: `Order **${order.orderNumber}** is currently **${order.status.toUpperCase()}**. Returns can only be initiated once delivered. ${['pending', 'confirmed'].includes(order.status)
+        ? 'Since it has not shipped yet, you can cancel or modify it directly from the Track Order page.'
+        : `Once delivered, you have ${params.returnWindowDays} days to request a return.`
+        }`,
     };
   }
 
@@ -1013,7 +1042,7 @@ function answerDeterministicGeneralQuestion(
   }
   if (/\bwho (are you|made you|built you|created you)\b/i.test(q) || /\bwhat can you do\b/i.test(q)) {
     return {
-      reply: `I’m **${storeName}**, connected directly to our live MongoDB store database! I can:\n• Look up exact product prices, sizes, colors, materials & live stock\n• Track orders (\`SA-...\`) and verify shipping ETAs\n• Answer shipping, payment (**Stripe & COD**), promo code (**\`WELCOME10\`**), and **30-day return** policies\n• Start eligible return requests or escalate issues to a support ticket\n• Calculate math, unit conversions, and everyday questions!`,
+      reply: `I’m **${storeName}**, your AI shopping and customer support assistant! I can:\n• Check product availability, prices, sizes, colors & stock\n• Track orders (\`SA-...\`) and share delivery updates\n• Answer shipping, payment (**Stripe & COD**), promo code (**\`WELCOME10\`**), and **30-day return** policies\n• Start eligible return & refund requests or connect you with support\n• Help with quick calculations and unit conversions!`,
       isFactualOrGreeting: true,
     };
   }
@@ -1036,17 +1065,17 @@ function answerDeterministicGeneralQuestion(
     };
   }
   if (/\bwhat is (mongodb|next\.?js|typescript|react|api)\b/i.test(q)) {
-    if (/mongodb/i.test(q)) return { reply: '**MongoDB** is a NoSQL document database storing data as flexible JSON-like (BSON) documents in collections — it powers the live catalog, orders, returns, and chat sessions on this store.', isFactualOrGreeting: true };
+    if (/mongodb/i.test(q)) return { reply: '**MongoDB** is a NoSQL document database that stores records as flexible JSON-like documents in collections.', isFactualOrGreeting: true };
     if (/next\.?js/i.test(q)) return { reply: '**Next.js** is a full-stack React framework with App Router server rendering, API routes, static optimization, and TypeScript support.', isFactualOrGreeting: true };
     if (/typescript/i.test(q)) return { reply: '**TypeScript** is a strongly typed superset of JavaScript that compiles to plain JavaScript and catches type bugs before runtime.', isFactualOrGreeting: true };
     if (/react/i.test(q)) return { reply: '**React** is a component-based JavaScript library for building interactive user interfaces with declarative state.', isFactualOrGreeting: true };
-    if (/\bapi\b/i.test(q)) return { reply: 'An **API (Application Programming Interface)** is a defined contract allowing two software components—like a storefront frontend and MongoDB backend—to exchange requests and responses cleanly.', isFactualOrGreeting: true };
+    if (/\bapi\b/i.test(q)) return { reply: 'An **API (Application Programming Interface)** is a defined contract allowing software components to exchange requests and responses cleanly.', isFactualOrGreeting: true };
   }
 
-  // Honest, helpful response when open-world LLM API key is not configured
+  // Clean, simple fallback without exposing internal infrastructure details
   const hasKeyHint = featuredName ? ` (such as **${featuredName}**)` : '';
   return {
-    reply: `I specialize in **${storeName}** live MongoDB catalog lookup, order tracking, returns, policies, plus instant math calculations and unit conversions — I don't have an active external LLM API key configured for open-ended web trivia like *"${msg.length > 60 ? `${msg.slice(0, 57)}...` : msg}"*, and I'd rather give you an honest answer than guess incorrectly.\n\nTry asking about our products${hasKeyHint}, prices, shipping/returns, tracking an order, or calculations like \`20% of 5000\`!`,
+    reply: `I can help you with **${storeName}** product availability and recommendations${hasKeyHint}, order tracking, delivery address updates, returns & refunds, shipping policies, and quick math or unit conversions. What would you like help with today?`,
     isFactualOrGreeting: false,
   };
 }
@@ -1119,6 +1148,78 @@ function formatProductDetailsAnswer(p: LiveProductRecord): string {
     .join('\n');
 }
 
+export type ChatHistoryItem = {
+  role: 'user' | 'assistant';
+  content: string;
+  intent?: string;
+  actionsTaken?: string[];
+};
+
+function extractAddressChangeInput(
+  message: string,
+  awaitingNewAddress: boolean
+): { street: string; city?: string } | null {
+  const cleaned = message.trim();
+  const explicitMatch =
+    cleaned.match(/\b(?:change|update|modify|edit|set)\b.*?\baddress\b.*?\b(?:to|:)\s+(.+)$/i) ||
+    cleaned.match(/\bdeliver(?:y)?\s+to\s+(.+)$/i) ||
+    cleaned.match(/\bnew\s+address\s*(?:is|:)?\s+(.+)$/i);
+
+  let rawAddress = explicitMatch?.[1] || '';
+
+  if (!rawAddress && awaitingNewAddress) {
+    const looksLikeCommand =
+      /^(what|how|where|when|why|can i|could i|do you|show|recommend|track|return|refund|cancel|escalate|talk|speak|hello|hi|hey)\b/i.test(
+        cleaned
+      );
+    const hasAddressMarkers =
+      cleaned.length >= 6 &&
+      (/,/.test(cleaned) ||
+        /\b(house|street|st|road|rd|block|phase|sector|flat|apt|floor|avenue|lane|plot|dha|gulberg|clifton|johar|bahria|model town|f-\d|g-\d|e-\d)\b/i.test(
+          cleaned
+        ) ||
+        /\d/.test(cleaned));
+    if (!looksLikeCommand && hasAddressMarkers) {
+      rawAddress = cleaned;
+    }
+  }
+
+  rawAddress = rawAddress
+    .replace(/^['"]|['"]$/g, '')
+    .replace(/,?\s*please[.!?]*$/i, '')
+    .replace(/[.!?]+$/, '')
+    .trim();
+
+  if (rawAddress.length < 4) return null;
+
+  const parts = rawAddress
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (parts.length >= 2) {
+    const lastPart = parts[parts.length - 1];
+    const knownCity =
+      /^(lahore|karachi|islamabad|rawalpindi|faisalabad|multan|peshawar|quetta|sialkot|gujranwala|hyderabad|abbottabad|bahawalpur|sargodha|sukkur)$/i.test(
+        lastPart
+      );
+    const looksLikeCity =
+      knownCity ||
+      (parts.length >= 3 &&
+        !/\d|\b(block|phase|sector|street|st|road|rd|house|plot|flat|apt|floor|lane)\b/i.test(lastPart) &&
+        lastPart.length >= 3 &&
+        lastPart.length <= 28);
+    if (looksLikeCity) {
+      return {
+        street: parts.slice(0, -1).join(', '),
+        city: lastPart,
+      };
+    }
+  }
+
+  return { street: rawAddress };
+}
+
 export async function processAIChat(params: {
   message: string;
   sessionId: string;
@@ -1126,7 +1227,8 @@ export async function processAIChat(params: {
   userEmail?: string;
   userName?: string;
   orderNumberContext?: string;
-  history?: { role: 'user' | 'assistant'; content: string }[];
+  currentProductSlug?: string;
+  history?: ChatHistoryItem[];
 }): Promise<AIProcessResult> {
   const msg = params.message.trim();
   const lower = msg.toLowerCase();
@@ -1138,28 +1240,58 @@ export async function processAIChat(params: {
   const returnWindowDays = liveCtx.settings?.returnWindowDays ?? 30;
   const detectedOrderNumber = extractOrderNumber(msg) || null;
   const activeOrderContext = detectedOrderNumber || params.orderNumberContext || null;
+  const activePageProduct = params.currentProductSlug
+    ? liveCtx.products.find((p) => p.slug === params.currentProductSlug) || null
+    : null;
 
-  // 1. Explicit Escalation / Human Agent Request
+  const historyList = params.history || [];
+  const lastAssistant = [...historyList].reverse().find((m) => m.role === 'assistant');
+  const lastActions = lastAssistant?.actionsTaken || [];
+
+  // 1. Explicit Escalation / Complicated Case / Human Agent Request
   const wantsHuman =
-    /\b(talk to (?:a |an )?(?:human|agent|person|representative|manager|supervisor|someone)|speak (?:to|with) (?:a |an )?(?:human|agent|person|representative|manager|supervisor|someone)|connect me (?:to|with)|escalate|open (?:a |support )?ticket|create (?:a |support )?ticket|file (?:a )?complaint|real person|human support|support specialist)\b/i.test(
+    /\b(talk to (?:a |an )?(?:human|agent|person|representative|manager|supervisor|someone)|speak (?:to|with) (?:a |an )?(?:human|agent|person|representative|manager|supervisor|someone)|connect me (?:to|with)|escalate(?:\s+this|\s+my|\s+to|\s+sa-)?|open (?:a |support )?ticket|create (?:a |support )?ticket|file (?:a )?complaint|real person|human support|support team|support specialist|charged twice|double charge)\b/i.test(
       lower
     ) ||
-    (/\b(my order|my parcel|my package|received|arrived)\b/i.test(lower) &&
-      /\b(damaged|defective|broken|wrong item|missing item)\b/i.test(lower) &&
+    (/\b(my order|my parcel|my package|received|arrived|delivered)\b/i.test(lower) &&
+      /\b(damaged|defective|broken|wrong item|wrong size|missing item)\b/i.test(lower) &&
       !/\b(policy|eligible|can i|what if|rules)\b/i.test(lower));
 
   // 2. Policy vs Action classification for Returns & Tracking
   const isAskingReturnPolicy =
-    /\b(return policy|refund policy|exchange policy|returns? & refunds?|shipping (?:and|&) .*returns?|view returns?|how long.*refund|can i return|do you accept (?:returns|exchanges)|are (?:perfumes|fragrances|sale items?).*returnable|return window|return eligibility|non[- ]returnable|how (?:do|can) i (?:return|exchange|get a refund))\b/i.test(
+    /\b(return policy|refund policy|exchange policy|returns? & refunds?|shipping (?:and|&) .*returns?|view returns?|how long.*refund|can i return (?:this|the|a|an)? ?(?:product|item|perfume|fragrance|suit|outfit|dress)?|do you accept (?:returns|exchanges)|are (?:perfumes|fragrances|sale items?).*returnable|return window|return eligibility|non[- ]returnable|how (?:do|can) i (?:return|exchange|get a refund))\b/i.test(
       lower
-    ) && !/\bstart\b|\binitiate\b|\bprocess\b|\bmy order\b/i.test(lower);
+    ) && !/\bstart\b|\binitiate\b|\bprocess\b|\bmy order\b/i.test(lower) && !detectedOrderNumber;
+
+  const awaitingReturnOrder =
+    lastActions.includes('awaiting_order_for_return') &&
+    Boolean(detectedOrderNumber) &&
+    !/\b(where|track|tracking|shipping|address|cancel)\b/i.test(lower);
 
   const wantsReturnAction =
     !isAskingReturnPolicy &&
-    ((Boolean(detectedOrderNumber) && /\b(return|refund|exchange|send back|money back)\b/i.test(lower)) ||
-      /\b(i want to return|i'd like to return|need to return|return my order|initiate (?:a )?return|start (?:a )?return|request (?:a )?(?:return|refund)|process (?:a )?(?:return|refund)|refund my order|send back my order)\b/i.test(
+    !wantsHuman &&
+    (awaitingReturnOrder ||
+      (Boolean(detectedOrderNumber) && /\b(return|refund|exchange|send back|money back)\b/i.test(lower)) ||
+      /\b(i want (?:to return|a refund|an exchange)|i'd like (?:to return|a refund|an exchange)|need (?:to return|a refund|an exchange)|return my order|exchange my order|initiate (?:a )?return|start (?:a )?return|request (?:a )?(?:return|refund|exchange)|process (?:a )?(?:return|refund|exchange)|refund my order|send back my order|order wapis|wapis karna)\b/i.test(
         lower
       ));
+
+  const awaitingAddressOrder =
+    lastActions.includes('awaiting_order_for_address') &&
+    Boolean(detectedOrderNumber) &&
+    !/\b(return|refund|cancel|track)\b/i.test(lower);
+  const awaitingNewAddress =
+    lastActions.includes('awaiting_new_address') &&
+    !wantsReturnAction &&
+    !isAskingReturnPolicy &&
+    !wantsHuman &&
+    Boolean(extractAddressChangeInput(msg, true));
+
+  const wantsAddressChange =
+    awaitingAddressOrder ||
+    awaitingNewAddress ||
+    /\b(change|update|modify|edit).*(delivery address|shipping address|my address|order address)\b/i.test(lower);
 
   const isAskingHowToTrack =
     /\bhow (?:can|do) i track\b/i.test(lower) && !detectedOrderNumber;
@@ -1167,24 +1299,22 @@ export async function processAIChat(params: {
   const wantsTrackingStatus =
     !wantsReturnAction &&
     !isAskingHowToTrack &&
+    !wantsAddressChange &&
     (Boolean(detectedOrderNumber) ||
-      /\b(where is my order|track my order|track (?:an )?order|my order status|check (?:my )?order|order status|not arrived|has not arrived|delivery status|when will my order|my shipment|my package)\b/i.test(
+      /\b(where is my order|show (?:me )?my order|track my order|track (?:an )?order|my order status|check (?:my )?order|check it|order status|not arrived|has not arrived|delivery status|when will my order|my shipment|my package)\b/i.test(
         lower
       ));
-
-  const wantsAddressChange =
-    /\b(change|update|modify|edit).*(delivery address|shipping address|my address|order address)\b/i.test(lower);
 
   const wantsCancelInfo =
     /\b(cancel(?:lation)?)\b/i.test(lower) && /\b(order|purchase|item|how)\b/i.test(lower);
 
   // Strict store/website domain classification (avoids false positives on math/science/off-topic questions)
   const storeCatalogTerms =
-    /\b(khaddar|velvet|marina|dobby|cambric|cotton|satin|bedford|unstitched|blazer|coat|sweater|cardigan|dress|peshwas|pants|trouser|shirt|shawls?|perfume|fragrance|scent|mist|rouge|echo|matcha|no\.?\s*9|west|ready to wear|pret|collection|shopassist|outfit|wear|suit|2-piece|3-piece|2pc|3pc)\b/i;
+    /\b(khaddar|velvet|marina|dobby|cambric|cotton|satin|bedford|unstitched|blazers?|coats?|sweaters?|cardigans?|jackets?|dresses?|peshwas|pants|trousers?|shirts?|tops?|shawls?|perfumes?|fragrances?|scents?|mists?|rouge|echo|matcha|no\.?\s*9|west|ready to wear|pret|collections?|shopassist|outfits?|suits?|2-piece|3-piece|2pc|3pc)\b/i;
   const storeActionTerms =
     /\b(recommend|suggest|shipping|delivery|courier|payment|pay|stripe|visa|mastercard|cod|cash on delivery|coupon|promo|welcome10|contact|phone|email|address|store location|website|account|login|register|cart|bag|checkout|wishlist|policy|policies|faq|size guide|size chart|what sizes|catalog|category|categories|in stock|out of stock|cheapest|most expensive|new arrivals?|trending|special offers?|on sale|compare price)\b/i;
   const catalogQueryPhrasing =
-    /\b(do you (have|sell|carry|offer)|what (products|items|suits|clothes|dresses|fragrances|sizes|colors)|show me|price of|how much (is|are|for)|anything under|under rs\.?|below rs\.?|rs\.?\s*\d+|pkr\s*\d+)\b/i;
+    /\b(do you (have|sell|carry|offer)|what (products|items|suits|clothes|dresses|fragrances|sizes|colors)|show\s+(?:me|ready to wear|unstitched|west|fragrances?|perfumes?|khaddar|velvet|coats?|blazers?|suits?|shirts?|dresses?|items?|products?)|is .*\b(?:available|in stock)\b|price of|how much (is|are|for)|anything under|under rs\.?|below rs\.?|rs\.?\s*\d+|pkr\s*\d+)\b/i;
 
   const isWebsiteRelated =
     wantsHuman ||
@@ -1197,9 +1327,9 @@ export async function processAIChat(params: {
     storeCatalogTerms.test(lower) ||
     storeActionTerms.test(lower) ||
     catalogQueryPhrasing.test(lower) ||
-    (/\b(it|this|that|first one|second one)\b/i.test(lower) &&
-      /\b(price|cost|size|sizes|color|colors|stock|available|material|detail|more)\b/i.test(lower) &&
-      Boolean(resolveReferencedProductFromHistory(liveCtx.products, params.history)));
+    (/\b(it|this|this product|that|first one|second one)\b/i.test(lower) &&
+      /\b(price|cost|size|sizes|color|colors|stock|available|availability|material|detail|more)\b/i.test(lower) &&
+      Boolean(activePageProduct || resolveReferencedProductFromHistory(liveCtx.products, params.history)));
 
   // --- HANDLE EXPLICIT ESCALATION ---
   if (wantsHuman) {
@@ -1250,9 +1380,8 @@ export async function processAIChat(params: {
     }
 
     return {
-      reply: `I understand this requires personal attention from our specialist team. I've escalated your case and created Support Ticket **${ticketNumber}** with a summary of our conversation${
-        order ? ` linked to Order **${order.orderNumber}**` : ''
-      }.\n\nOur support desk (${liveCtx.settings?.supportEmail || 'wecare@shopassistai.com'}) will follow up shortly.`,
+      reply: `I understand this requires personal attention from our specialist team. I've escalated your case and created Support Ticket **${ticketNumber}** with a summary of our conversation${order ? ` linked to Order **${order.orderNumber}**` : ''
+        }.\n\nOur support desk (${liveCtx.settings?.supportEmail || 'wecare@shopassistai.com'}) will follow up shortly.`,
       intent: 'escalation',
       sources: [{ type: 'faq', title: `${storeName} Support Desk`, url: '/contact' }],
       actionsTaken,
@@ -1267,15 +1396,22 @@ export async function processAIChat(params: {
   // --- HANDLE RETURN / REFUND ACTION ---
   if (wantsReturnAction) {
     const dbPolicies = await getPoliciesFromDB('returns');
-    dbPolicies.slice(0, 2).forEach((p) => sources.push({ type: 'policy', title: p.title, url: `/policies/${p.slug}` }));
+    dbPolicies.slice(0, 2).forEach((p) =>
+      sources.push({
+        type: 'policy',
+        title: p.title,
+        url: p.id === 'refund-1' ? '/policies/returns#refunds' : `/policies/${p.slug}`,
+      })
+    );
 
     let targetOrderNum = activeOrderContext;
     if (!targetOrderNum) {
-      const latestOrder = await lookupOrder(null, params.userId, params.userEmail);
+      const latestOrder = await lookupOrder(null, params.userId, params.userEmail, ['delivered']);
       if (latestOrder) targetOrderNum = latestOrder.orderNumber;
     }
 
     if (!targetOrderNum) {
+      actionsTaken.push('awaiting_order_for_return');
       return {
         reply: `I can verify your **${returnWindowDays}-day** return eligibility and initiate a return right away. Please share your **Order Number** (for example \`SA-2026-1002\`), or visit our self-service **Returns Portal** (\`/returns\`).`,
         intent: 'return_request',
@@ -1301,6 +1437,7 @@ export async function processAIChat(params: {
       if (result.returnData.refundReference) {
         actionsTaken.push(`initiate_refund:${result.returnData.refundReference}`);
       }
+      actionsTaken.push('notify_support_team');
     }
 
     return {
@@ -1310,7 +1447,7 @@ export async function processAIChat(params: {
       actionsTaken,
       returnData: result.returnData,
       followUpSuggestions: result.eligible
-        ? ['Track another order', 'Browse Ready to Wear', 'Talk to support specialist']
+        ? ['Track another order', 'Browse Ready to Wear', 'View Return Policy']
         : ['Talk to support specialist', 'Track my order', 'View Return Policy'],
       escalated: false,
       resolved: result.eligible,
@@ -1324,26 +1461,91 @@ export async function processAIChat(params: {
     if (addrPolicy) {
       sources.push({ type: 'policy', title: addrPolicy.title, url: '/policies/shipping' });
     }
-    const order = await lookupOrder(activeOrderContext, params.userId, params.userEmail);
+
+    let order = await lookupOrder(
+      activeOrderContext,
+      params.userId,
+      params.userEmail,
+      ['pending', 'confirmed']
+    );
+    if (!order && !activeOrderContext) {
+      order = await lookupOrder(null, params.userId, params.userEmail, ['processing', 'shipped']);
+    }
 
     if (!order) {
+      actionsTaken.push('awaiting_order_for_address');
       return {
-        reply: `${addrPolicy?.summary || 'Delivery addresses can be updated before dispatch.'}\n\nPlease share your **Order Number** so I can check whether your parcel can still be updated directly on the Order Tracking page.`,
+        reply: `${addrPolicy?.summary || 'Delivery addresses can be updated before dispatch.'}\n\nPlease share your **Order Number** (for example \`SA-2026-1003\`) and the new street address so I can update it or check its dispatch status.`,
         intent: 'shipping_policy',
         sources,
         actionsTaken,
         followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
         escalated: false,
-        resolved: true,
+        resolved: false,
       };
     }
 
     if (['pending', 'confirmed'].includes(order.status)) {
+      const parsedAddr = extractAddressChangeInput(msg, awaitingNewAddress);
+      if (parsedAddr) {
+        const writableOrder = await Order.findById(order._id);
+        if (writableOrder && ['pending', 'confirmed'].includes(writableOrder.status)) {
+          writableOrder.shippingAddress.street = parsedAddr.street;
+          if (parsedAddr.city) {
+            writableOrder.shippingAddress.city = parsedAddr.city;
+          }
+          const updatedAddrLabel = `${writableOrder.shippingAddress.street}, ${writableOrder.shippingAddress.city}`;
+          writableOrder.statusHistory.push({
+            status: writableOrder.status,
+            timestamp: new Date(),
+            note: `Delivery address updated via AI Support to ${updatedAddrLabel}`,
+          });
+          await writableOrder.save();
+
+          const recipientEmail = writableOrder.guestEmail || writableOrder.shippingAddress.email;
+          if (recipientEmail) {
+            await sendOrderTrackingEmail({
+              orderNumber: writableOrder.orderNumber,
+              email: recipientEmail,
+              customerName: writableOrder.shippingAddress.name,
+              status: writableOrder.status,
+              trackingNumber: writableOrder.trackingNumber,
+              carrier: writableOrder.trackingCarrier,
+              note: `Delivery address updated to ${updatedAddrLabel}`,
+            });
+            actionsTaken.push('email_customer_address_update');
+          }
+
+          const refreshedOrder = await Order.findById(writableOrder._id)
+            .populate('items.product', 'name slug images')
+            .lean();
+          actionsTaken.push(`update_delivery_address:${writableOrder.orderNumber}`);
+
+          return {
+            reply: `Done! I've updated the delivery address for Order **${writableOrder.orderNumber}** to **${updatedAddrLabel}** and sent a confirmation update${recipientEmail ? ` to **${recipientEmail}**` : ''}.`,
+            intent: 'order_tracking',
+            sources: [
+              ...sources,
+              { type: 'order', title: `Order ${writableOrder.orderNumber}`, url: `/track-order?order=${writableOrder.orderNumber}` },
+            ],
+            actionsTaken,
+            orderData: refreshedOrder ? formatOrderSummary(refreshedOrder) : formatOrderSummary(order),
+            followUpSuggestions: ['Track my order', 'View Shipping Policy', 'Browse Ready to Wear'],
+            escalated: false,
+            resolved: true,
+          };
+        }
+      }
+
       actionsTaken.push(`address_change_eligible:${order.orderNumber}`);
+      actionsTaken.push('awaiting_new_address');
       return {
-        reply: `Good news! Order **${order.orderNumber}** is currently **${order.status.toUpperCase()}** and has not shipped yet. Your current address (*${order.shippingAddress.street}, ${order.shippingAddress.city}*) can be updated directly on the Order Tracking page.`,
+        reply: `Yes — Order **${order.orderNumber}** is currently **${order.status.toUpperCase()}** and has not shipped yet.\n\n**Current Delivery Address:** ${order.shippingAddress.street}, ${order.shippingAddress.city}\n\nReply right here with your new delivery address (for example: *"Update address to House 44, Gulberg II, Lahore"*), or update it directly on the **Track Order** page.`,
         intent: 'order_tracking',
-        sources,
+        sources: [
+          ...sources,
+          { type: 'order', title: `Order ${order.orderNumber}`, url: `/track-order?order=${order.orderNumber}` },
+        ],
         actionsTaken,
         orderData: formatOrderSummary(order),
         followUpSuggestions: ['View Shipping & Returns', 'Talk to support specialist'],
@@ -1352,15 +1554,33 @@ export async function processAIChat(params: {
       };
     }
 
+    if (['processing', 'shipped'].includes(order.status)) {
+      return {
+        reply: `Order **${order.orderNumber}** is already **${order.status.toUpperCase()}**${order.trackingNumber ? ` (Tracking: ${order.trackingNumber})` : ''
+          }. Since it has moved past the pre-dispatch stage, please connect with our support team so we can request a courier redirection.`,
+        intent: 'shipping_policy',
+        sources,
+        actionsTaken,
+        orderData: formatOrderSummary(order),
+        followUpSuggestions: ['Talk to support specialist', 'View Shipping Policy'],
+        escalated: false,
+        resolved: true,
+      };
+    }
+
     return {
-      reply: `Order **${order.orderNumber}** is already **${order.status.toUpperCase()}**${
-        order.trackingNumber ? ` (Tracking: ${order.trackingNumber})` : ''
-      }. Since it has moved past the pre-dispatch stage, please connect with our support team so we can request a courier redirection.`,
+      reply: `Order **${order.orderNumber}** is currently **${order.status.toUpperCase()}**, so its delivery address can no longer be modified.${order.status === 'delivered'
+        ? ' If you need to return or exchange an item from this order, I can help check return eligibility.'
+        : ''
+        }`,
       intent: 'shipping_policy',
       sources,
       actionsTaken,
       orderData: formatOrderSummary(order),
-      followUpSuggestions: ['Talk to support specialist', 'View Shipping Policy'],
+      followUpSuggestions:
+        order.status === 'delivered'
+          ? [`Return order ${order.orderNumber}`, 'Talk to support specialist']
+          : ['Track another order', 'Talk to support specialist'],
       escalated: false,
       resolved: true,
     };
@@ -1373,7 +1593,7 @@ export async function processAIChat(params: {
       `You can track your order anytime in three ways:\n` +
       `1. **Track Order Page** — Open Track Order, enter your **Order Number** (e.g., \`SA-2026-1001\`) and checkout **Email Address** to see live courier status.\n` +
       `2. **Your Account** — Sign in and open **Profile & Orders** for full order history and status updates.\n` +
-      `3. **Right Here in Chat** — Paste your order number here and I’ll check it live from MongoDB!`;
+      `3. **Right Here in Chat** — Paste your order number here and I’ll check your order details right away!`;
 
     if (latestOrder) {
       const summary = formatOrderSummary(latestOrder);
@@ -1408,11 +1628,18 @@ export async function processAIChat(params: {
       sources.push({ type: 'policy', title: dbShipping[0].title, url: '/policies/shipping' });
     }
 
-    const order = await lookupOrder(activeOrderContext, params.userId, params.userEmail);
+    const preferActive = /\b(not arrived|has not arrived|where is my order|delayed|pending|check it)\b/i.test(lower);
+    const order = await lookupOrder(
+      activeOrderContext,
+      params.userId,
+      params.userEmail,
+      preferActive ? ['shipped', 'processing', 'confirmed', 'pending'] : undefined,
+      preferActive
+    );
     if (!order && !activeOrderContext) {
       return {
         reply:
-          'I can pull up live courier status and delivery updates directly from MongoDB! Please share your **Order Number** (such as `SA-2026-1001`), or sign in to your account.',
+          'I can check your order and courier delivery status right away! Please share your **Order Number** (such as `SA-2026-1001`), or sign in to your account.',
         intent: 'order_tracking',
         sources,
         actionsTaken,
@@ -1442,17 +1669,37 @@ export async function processAIChat(params: {
       url: `/track-order?order=${order.orderNumber}`,
     });
 
+    const itemsSummary = summary.items
+      .map(
+        (it) =>
+          `${it.name}${it.size ? ` (${it.size})` : ''} × ${it.quantity} — Rs. ${(it.price * it.quantity).toLocaleString()}`
+      )
+      .join(', ');
+
     let reply = '';
     if (summary.isDelayed) {
-      reply = `Live status for Order **${summary.orderNumber}** (placed ${summary.orderDate}):\n\n**Status:** ${summary.status.toUpperCase()} — **Transit Delay**\n**Courier & Tracking:** ${summary.carrier || 'TCS Express'} (${summary.trackingNumber || 'Pending'})\n**Original Estimated Delivery:** ${summary.estimatedDelivery}\n\n${
-        order.notes ? `**Courier Note:** ${order.notes}\n\n` : ''
-      }Your parcel is in transit. Let me know if you'd like to talk to a support specialist for priority follow-up.`;
+      reply =
+        `Status for Order **${summary.orderNumber}** (Ordered: ${summary.orderDate}):\n\n` +
+        `**Order & Delivery Status:** ${summary.status.toUpperCase()} — **Transit Delay**\n` +
+        `**Items:** ${itemsSummary} (**Total:** Rs. ${summary.total.toLocaleString()})\n` +
+        `**Courier & Tracking:** ${summary.carrier || 'TCS Express'} (${summary.trackingNumber || 'Pending'})\n` +
+        `**Expected Delivery Date:** ${summary.estimatedDelivery || 'Delayed'}\n\n` +
+        `${order.notes ? `**Delay Reason:** ${order.notes}\n\n` : ''}` +
+        `Next steps: Would you like me to **escalate this to our support team** for priority courier follow-up, or help arrange a return once delivered?`;
     } else if (summary.status === 'delivered') {
-      reply = `Order **${summary.orderNumber}** was **DELIVERED**${
-        order.deliveredAt ? ` on ${new Date(order.deliveredAt).toDateString()}` : ''
-      } via ${summary.carrier || 'TCS Express'} (${summary.trackingNumber || 'N/A'}).\n\nEligible items may be returned or exchanged within **${returnWindowDays} days** of delivery.`;
+      reply =
+        `Order **${summary.orderNumber}** (Ordered: ${summary.orderDate}) was **DELIVERED**${order.deliveredAt ? ` on ${new Date(order.deliveredAt).toDateString()}` : ''
+        }.\n\n` +
+        `**Items:** ${itemsSummary} (**Total:** Rs. ${summary.total.toLocaleString()})\n` +
+        `**Courier & Tracking:** ${summary.carrier || 'TCS Express'} (${summary.trackingNumber || 'N/A'})\n\n` +
+        `Eligible items may be returned or exchanged within **${returnWindowDays} days** of delivery.`;
     } else {
-      reply = `Live tracking for Order **${summary.orderNumber}**:\n\n**Status:** ${summary.status.toUpperCase()}\n**Order Date:** ${summary.orderDate}\n**Tracking:** ${summary.trackingNumber || 'Pending assignment'} (${summary.carrier || 'TCS Express'})\n**Estimated Delivery:** ${summary.estimatedDelivery || '3–5 working days'}`;
+      reply =
+        `Tracking details for Order **${summary.orderNumber}** (Ordered: ${summary.orderDate}):\n\n` +
+        `**Order & Delivery Status:** ${summary.status.toUpperCase()}\n` +
+        `**Items:** ${itemsSummary} (**Total:** Rs. ${summary.total.toLocaleString()})\n` +
+        `**Courier & Tracking:** ${summary.carrier || 'TCS Express'} (${summary.trackingNumber || 'Pending assignment'})\n` +
+        `**Expected Delivery Date:** ${summary.estimatedDelivery || '3–5 working days'}`;
     }
 
     return {
@@ -1465,8 +1712,8 @@ export async function processAIChat(params: {
         summary.status === 'delivered'
           ? [`Return order ${summary.orderNumber}`, 'Browse Ready to Wear']
           : summary.isDelayed
-          ? ['Talk to support specialist', 'View Shipping Policy']
-          : ['Change delivery address', 'View Return Policy'],
+            ? ['Escalate to support team', 'View Shipping Policy']
+            : ['Change delivery address', 'View Return Policy'],
       escalated: false,
       resolved: true,
     };
@@ -1474,7 +1721,17 @@ export async function processAIChat(params: {
 
   // --- PREPARE PRODUCT & POLICY MATCHES ---
   const catalogResult = isWebsiteRelated
-    ? searchCatalogProducts(msg, liveCtx.products, liveCtx.categories, params.history)
+    ? searchCatalogProducts(
+      msg,
+      liveCtx.products,
+      liveCtx.categories,
+      activePageProduct
+        ? [
+          ...(params.history || []),
+          { role: 'assistant', content: `Currently viewing product ${activePageProduct.name} (${activePageProduct.sku})` },
+        ]
+        : params.history
+    )
     : { matches: [], exactFollowUpMatch: null, specificSearchMissed: false, budget: {}, saleRequested: false };
 
   const matchedPolicies = isWebsiteRelated ? await matchPoliciesFromDB(msg) : [];
@@ -1514,14 +1771,14 @@ STRICT INSTRUCTIONS:
         const cards = catalogResult.matches.map(toProductCard);
         if (cards.length > 0) {
           actionsTaken.push(`recommend_products:count=${cards.length}`);
-          sources.push({ type: 'product', title: `${storeName} Live Catalog`, url: '/products' });
+          sources.push({ type: 'product', title: `${storeName} Product Catalog`, url: '/products' });
         }
         if (matchedPolicies.length > 0) {
           matchedPolicies.slice(0, 2).forEach((p) =>
             sources.push({
               type: 'policy',
               title: p.title,
-              url: p.slug === 'faq' ? '/faq' : `/policies/${p.slug}`,
+              url: p.id === 'refund-1' ? '/policies/returns#refunds' : p.slug === 'faq' ? '/faq' : `/policies/${p.slug}`,
             })
           );
           actionsTaken.push(`policy_lookup:${matchedPolicies.map((p) => p.id).join(',')}`);
@@ -1551,8 +1808,21 @@ STRICT INSTRUCTIONS:
 
   // --- DETERMINISTIC ACCURATE STORE ANSWERS (NO FALSE MATCHES) ---
 
+  const lowerWithoutCod = lower.replace(/\bcash on delivery\b/gi, '');
+  const wantsShippingInfo = /\b(shipping|delivery|courier|free shipping|shipping cost|shipping fee|delivery charges|express|how long.*deliver)\b/i.test(lowerWithoutCod);
+  const wantsPaymentInfo = /\b(payment|pay|stripe|credit card|debit card|visa|mastercard|cod|cash on delivery)\b/i.test(lower);
+  const wantsPromoInfo = /\b(coupon|promo ?code|voucher|discount code|welcome10)\b/i.test(lower);
+
   // A. Direct follow-up about a previously shown/mentioned product ("what sizes does it come in?")
-  if (catalogResult.exactFollowUpMatch) {
+  if (
+    catalogResult.exactFollowUpMatch &&
+    !isAskingReturnPolicy &&
+    !wantsHuman &&
+    !wantsAddressChange &&
+    !wantsShippingInfo &&
+    !wantsPaymentInfo &&
+    !wantsPromoInfo
+  ) {
     const p = catalogResult.exactFollowUpMatch;
     actionsTaken.push(`product_followup:${p.sku}`);
     sources.push({ type: 'product', title: p.name, url: `/products/${p.slug}` });
@@ -1577,11 +1847,6 @@ STRICT INSTRUCTIONS:
         .toLowerCase()
         .split(/\s+/)
         .some((w) => w.length >= 4 && !STOPWORDS.has(w) && lower.includes(w)));
-
-  const lowerWithoutCod = lower.replace(/\bcash on delivery\b/gi, '');
-  const wantsShippingInfo = /\b(shipping|delivery|courier|free shipping|shipping cost|shipping fee|delivery charges|express|how long.*deliver)\b/i.test(lowerWithoutCod);
-  const wantsPaymentInfo = /\b(payment|pay|stripe|credit card|debit card|visa|mastercard|cod|cash on delivery)\b/i.test(lower);
-  const wantsPromoInfo = /\b(coupon|promo ?code|voucher|discount code|welcome10)\b/i.test(lower);
   const wantsSizeCareInfo =
     !hasSpecificNamedProduct &&
     /\b(size guide|size chart|what sizes|sizing|measurements|unstitched.*piece|fabric care|wash|dry clean|how to wash)\b/i.test(
@@ -1610,8 +1875,18 @@ STRICT INSTRUCTIONS:
   if (isAskingReturnPolicy) {
     const rp = allDbPolicies.find((p) => p.id === 'returns-1');
     const rfp = allDbPolicies.find((p) => p.id === 'refund-1');
+    const contextProd = activePageProduct || resolveReferencedProductFromHistory(liveCtx.products, params.history);
+    const contextIsFragrance =
+      contextProd &&
+      (contextProd.category?.slug === 'fragrances' ||
+        /perfume|mist|eau de parfum|fragrance/i.test(contextProd.material || contextProd.name));
+    const productNote = contextIsFragrance
+      ? `**Note on ${contextProd.name}:** Fragrances and intimate apparel are **non-returnable** unless received damaged or defective.\n\n`
+      : contextProd && /\bthis product\b/i.test(lower)
+        ? `**Eligibility for ${contextProd.name}:** Apparel items can be returned or exchanged within **${returnWindowDays} days** of delivery as long as they remain unworn, unwashed, and with original tags attached.\n\n`
+        : '';
     infoSections.push(
-      `**Return, Exchange & Refund Policy (${returnWindowDays}-Day Window):**\n• Eligible items may be returned or exchanged within **${returnWindowDays} days** of delivery (unworn, unwashed, original tags & packaging intact).\n• **Exceptions:** Fragrances and intimate apparel are **non-returnable** unless received damaged or defective.\n• **Refund Timeline:** Approved **Stripe card** refunds process within **5–7 business days**; **COD** orders refund via bank transfer or store credit.\n• Start a request anytime on the **Returns Portal** (\`/returns\`) or share your order number here.`
+      `${productNote}**Return, Exchange & Refund Policy (${returnWindowDays}-Day Window):**\n• Eligible items may be returned or exchanged within **${returnWindowDays} days** of delivery (unworn, unwashed, original tags & packaging intact).\n• **Exceptions:** Fragrances and intimate apparel are **non-returnable** unless received damaged or defective.\n• **Refund Timeline:** Approved **Stripe card** refunds process within **5–7 business days**; **COD** orders refund via bank transfer or store credit.\n• Start a request anytime on the **Returns Portal** (\`/returns\`) or share your order number here.`
     );
     if (rp) infoPolicies.push(rp);
     if (rfp) infoPolicies.push(rfp);
@@ -1634,8 +1909,7 @@ STRICT INSTRUCTIONS:
   if (wantsPromoInfo) {
     const saleItems = liveCtx.products.filter((p) => p.comparePrice && p.comparePrice > p.price);
     infoSections.push(
-      `**Promo Codes & Discounts:**\n• Apply code **\`WELCOME10\`** in your Cart or at Checkout for **10% off** your order.${
-        saleItems.length > 0 ? `\n• We also have **${saleItems.length}** discounted item(s) under **Special Offers** (up to 50% off).` : ''
+      `**Promo Codes & Discounts:**\n• Apply code **\`WELCOME10\`** in your Cart or at Checkout for **10% off** your order.${saleItems.length > 0 ? `\n• We also have **${saleItems.length}** discounted item(s) under **Special Offers** (up to 50% off).` : ''
       }`
     );
   }
@@ -1700,7 +1974,7 @@ STRICT INSTRUCTIONS:
       sources.push({
         type: 'policy',
         title: p.title,
-        url: p.slug === 'faq' ? '/faq' : `/policies/${p.slug}`,
+        url: p.id === 'refund-1' ? '/policies/returns#refunds' : p.slug === 'faq' ? '/faq' : `/policies/${p.slug}`,
       })
     );
     if (sources.length === 0) {
@@ -1714,7 +1988,11 @@ STRICT INSTRUCTIONS:
       sources,
       actionsTaken,
       suggestedProducts: wantsPromoInfo ? liveCtx.products.filter((p) => p.comparePrice && p.comparePrice > p.price).slice(0, 4).map(toProductCard) : undefined,
-      followUpSuggestions: ['Recommend Khaddar under Rs. 8,000', 'Show Fragrances', 'How can I track my order?'],
+      followUpSuggestions: isAskingReturnPolicy
+        ? ['I want a refund for my order', 'Where is my order?', 'Talk to support specialist']
+        : wantsShippingInfo
+          ? ['Where is my order?', 'Can I change my delivery address?', 'How do I get a refund?']
+          : ['Recommend Khaddar under Rs. 8,000', 'Show Fragrances', 'How can I track my order?'],
       escalated: false,
       resolved: true,
     };
@@ -1726,7 +2004,7 @@ STRICT INSTRUCTIONS:
   if (catalogResult.matches.length > 0) {
     const cards = catalogResult.matches.map(toProductCard);
     actionsTaken.push(`recommend_products:count=${cards.length}`);
-    sources.push({ type: 'product', title: `${storeName} Live Catalog`, url: '/products' });
+    sources.push({ type: 'product', title: `${storeName} Product Catalog`, url: '/products' });
 
     if (asksSpecificDetails && catalogResult.matches.length === 1) {
       return {
@@ -1744,17 +2022,22 @@ STRICT INSTRUCTIONS:
     const summaryLines = catalogResult.matches
       .map((p) => {
         const was = p.comparePrice && p.comparePrice > p.price ? ` (was Rs. ${p.comparePrice.toLocaleString()})` : '';
-        return `• **${p.name}** — Rs. ${p.price.toLocaleString()}${was} · ${p.stock} in stock${
-          p.colors?.length ? ` · ${p.colors.join('/')}` : ''
-        }`;
+        return `• **${p.name}** — Rs. ${p.price.toLocaleString()}${was} · ${p.stock} in stock${p.colors?.length ? ` · ${p.colors.join('/')}` : ''
+          }`;
       })
       .join('\n');
 
-    const lead = budget
-      ? `Here are available in-stock recommendations within your **Rs. ${budget.toLocaleString()}** budget from **${storeName}**:`
-      : catalogResult.saleRequested
-      ? `Here are active **Special Offers** currently in stock on **${storeName}**:`
-      : `Here are matching in-stock items from **${storeName}**:`;
+    const isAmbiguousProductCheck =
+      !activePageProduct &&
+      /\bis (this|the) (product|item) available\b/i.test(lower);
+
+    const lead = isAmbiguousProductCheck
+      ? `Which specific product would you like me to check availability for? Please share the product name or SKU — meanwhile, here are a few popular in-stock items right now:`
+      : budget
+        ? `Here are available in-stock recommendations within your **Rs. ${budget.toLocaleString()}** budget from **${storeName}**:`
+        : catalogResult.saleRequested
+          ? `Here are active **Special Offers** currently in stock on **${storeName}**:`
+          : `Here are matching in-stock items from **${storeName}**:`;
 
     return {
       reply: `${lead}\n\n${summaryLines}`,
@@ -1768,19 +2051,19 @@ STRICT INSTRUCTIONS:
     };
   }
 
-  // Honest message when user specifically searched for a product/price/category that has 0 matches in MongoDB
+  // Honest message when user searched for a product/price/category with 0 exact matches
   if (catalogResult.specificSearchMissed || isWebsiteRelated) {
     const inStock = liveCtx.products.filter((p) => p.stock > 0);
     const prices = inStock.map((p) => p.price);
     const minPrice = prices.length ? Math.min(...prices) : 0;
     const catNames = liveCtx.categories.map((c) => `**${c.name}**`).join(', ');
     actionsTaken.push('catalog_no_exact_match');
-    sources.push({ type: 'product', title: `${storeName} Live Catalog`, url: '/products' });
+    sources.push({ type: 'product', title: `${storeName} Product Catalog`, url: '/products' });
 
     return {
       reply: budget
-        ? `I checked our live MongoDB inventory and couldn't find any in-stock items matching your criteria under **Rs. ${budget.toLocaleString()}**. Currently, in-stock prices start at **Rs. ${minPrice.toLocaleString()}** across ${catNames}.`
-        : `I checked our live MongoDB catalog and didn't find an exact match for that item right now. You can browse our active collections across ${catNames} (starting from **Rs. ${minPrice.toLocaleString()}**), or ask me for **Khaddar**, **Velvet**, **WEST coats/blazers**, or **Fragrances**.`,
+        ? `I checked our current store inventory and couldn't find any in-stock items matching your criteria under **Rs. ${budget.toLocaleString()}**. Currently, in-stock prices start at **Rs. ${minPrice.toLocaleString()}** across ${catNames}.`
+        : `I checked our current catalog and didn't find an exact match for that item right now. You can browse our collections across ${catNames} (starting from **Rs. ${minPrice.toLocaleString()}**), or ask me for **Khaddar**, **Velvet**, **WEST coats/blazers**, or **Fragrances**.`,
       intent: 'product_recommendation',
       sources,
       actionsTaken,

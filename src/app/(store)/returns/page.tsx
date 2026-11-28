@@ -140,6 +140,31 @@ function ReturnsContent() {
             <Link href="/policies/returns" className="inline-block font-semibold underline text-black">
               Read Full Return & Refund Policy
             </Link>
+            <div className="pt-4 border-t border-neutral-200 space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-800">
+                Instant AI Return &amp; Refund Agent
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { label: 'Check Eligibility', prompt: 'Can I return this product?' },
+                  { label: 'How Do I Get a Refund?', prompt: 'How do I get a refund?' },
+                  { label: 'Start Refund in Chat', prompt: 'I want a refund for my order' },
+                ].map((btn) => (
+                  <button
+                    key={btn.label}
+                    type="button"
+                    onClick={() =>
+                      window.dispatchEvent(
+                        new CustomEvent('shopassist:open-chat', { detail: { prompt: btn.prompt } })
+                      )
+                    }
+                    className="text-xs px-3 py-1.5 bg-white border border-neutral-300 text-neutral-900 hover:bg-neutral-900 hover:text-white transition font-medium"
+                  >
+                    {btn.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
       )}

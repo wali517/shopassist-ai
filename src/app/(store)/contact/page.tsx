@@ -5,6 +5,7 @@ import { Mail, Phone, MapPin, CheckCircle2 } from 'lucide-react';
 import { useStoreData } from '@/components/providers/Providers';
 import { notifyStoreSync } from '@/lib/sync';
 import Breadcrumb from '@/components/store/Breadcrumb';
+import AskAICta from '@/components/store/AskAICta';
 import Input from '@/components/ui/Input';
 import toast from 'react-hot-toast';
 
@@ -60,7 +61,7 @@ export default function ContactPage() {
             <div className="border border-emerald-200 bg-emerald-50 rounded-2xl p-8 text-center space-y-3">
               <CheckCircle2 size={36} className="mx-auto text-emerald-700" />
               <h2 className="text-base font-bold text-black">Support Ticket {ticketNumber} Received</h2>
-              <p className="text-xs text-[#555555]">Our support team has logged your request in MongoDB and will reply shortly.</p>
+              <p className="text-xs text-[#555555]">Our support team has logged your request and will reply shortly via email.</p>
               <button onClick={() => setTicketNumber('')} className="sapphire-btn-primary">Send Another Message</button>
             </div>
           ) : (
@@ -87,6 +88,17 @@ export default function ContactPage() {
           )}
         </div>
       </div>
+
+      <AskAICta
+        title="Try Instant AI Resolution First"
+        subtitle="Track parcels, initiate eligible returns or refunds, update pre-dispatch delivery addresses, or escalate directly to support with a conversation summary."
+        prompts={[
+          { label: 'My order has not arrived yet', prompt: 'My order has not arrived yet. Can you check it?' },
+          { label: 'Request return / refund', prompt: 'I want a refund for my order' },
+          { label: 'Change delivery address', prompt: 'Can I change my delivery address?' },
+          { label: 'Escalate to specialist', prompt: 'Escalate this to a support specialist' },
+        ]}
+      />
     </div>
   );
 }

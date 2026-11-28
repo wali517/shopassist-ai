@@ -1,4 +1,5 @@
 import Breadcrumb from '@/components/store/Breadcrumb';
+import AskAICta from '@/components/store/AskAICta';
 import { getPoliciesFromDB } from '@/lib/policies';
 import { ensureSeeded } from '@/lib/seed';
 
@@ -23,6 +24,17 @@ export default async function FAQPage() {
           </div>
         ))}
       </div>
+      <AskAICta
+        title="Ask ShopAssist AI Directly"
+        subtitle="Have a specific order, return, refund, availability, or delivery address question? Ask our AI agent now."
+        prompts={[
+          { label: 'Where is my order?', prompt: 'Where is my order?' },
+          { label: 'Can I return this product?', prompt: 'Can I return this product?' },
+          { label: 'How do I get a refund?', prompt: 'How do I get a refund?' },
+          { label: 'Is this product available?', prompt: 'Show me fragrances in stock' },
+          { label: 'Can I change my delivery address?', prompt: 'Can I change my delivery address?' },
+        ]}
+      />
     </div>
   );
 }

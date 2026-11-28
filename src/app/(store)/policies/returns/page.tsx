@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import Breadcrumb from '@/components/store/Breadcrumb';
+import AskAICta from '@/components/store/AskAICta';
 import { getPoliciesFromDB } from '@/lib/policies';
 import { ensureSeeded } from '@/lib/seed';
 
@@ -29,6 +30,15 @@ export default async function ReturnsPolicyPage() {
         <Link href="/returns" className="sapphire-btn-primary">
           Initiate a Return Request
         </Link>
+        <AskAICta
+          title="Return & Refund AI Specialist"
+          subtitle="Verify your 30-day eligibility, check fragrance exceptions, or start an approved return & refund request directly in chat."
+          prompts={[
+            { label: 'Can I return this product?', prompt: 'Can I return this product?' },
+            { label: 'How do I get a refund?', prompt: 'How do I get a refund?' },
+            { label: 'Request a refund now', prompt: 'I want a refund for my order' },
+          ]}
+        />
       </div>
     </div>
   );

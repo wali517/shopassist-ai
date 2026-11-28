@@ -1,4 +1,5 @@
 import Breadcrumb from '@/components/store/Breadcrumb';
+import AskAICta from '@/components/store/AskAICta';
 import { getPoliciesFromDB } from '@/lib/policies';
 import { ensureSeeded } from '@/lib/seed';
 
@@ -21,6 +22,15 @@ export default async function ShippingPolicyPage() {
             <p>{p.summary}</p>
           </section>
         ))}
+        <AskAICta
+          title="Shipping & Delivery Assistant"
+          subtitle="Check live courier status, investigate delayed deliveries, or update your pre-dispatch delivery address."
+          prompts={[
+            { label: 'Where is my order?', prompt: 'Where is my order?' },
+            { label: 'Order not arrived yet', prompt: 'My order has not arrived yet. Can you check it?' },
+            { label: 'Can I change my delivery address?', prompt: 'Can I change my delivery address?' },
+          ]}
+        />
       </div>
     </div>
   );

@@ -6,6 +6,7 @@ export type SyncTopic =
   | 'orders'
   | 'returns'
   | 'tickets'
+  | 'ai'
   | 'auth'
   | 'all';
 

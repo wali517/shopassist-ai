@@ -462,7 +462,7 @@ const BOOTSTRAP_STORE_CONTENT = {
       title: 'Privacy Policy §1 — Data & Security',
       section: 'Customer Privacy & Payment Security',
       summary:
-        'Customer profiles, orders, returns, and support transcripts are stored securely in MongoDB with encrypted bcrypt credentials and per-tab session isolation. Card payments are processed securely by Stripe Elements and card numbers are never stored on our servers.',
+        'Customer profiles, orders, returns, and support transcripts are stored securely with encrypted credentials and per-tab session isolation. Card payments are processed securely by Stripe Elements and card numbers are never stored on our servers.',
       keywords: ['privacy', 'security', 'data', 'card', 'stripe', 'password', 'safe'],
     },
     {
@@ -494,12 +494,14 @@ const BOOTSTRAP_STORE_CONTENT = {
     },
   ],
   chatbotGreeting:
-    'Welcome to ShopAssist AI. I am connected directly to our live MongoDB catalog, your orders, returns portal, and store policies — ask me anything about collections, fabrics, sizing, orders, or even off-topic questions!',
+    'Welcome to ShopAssist AI! I can help you check order status, track deliveries, initiate eligible returns or refunds, check product availability, change delivery addresses, and answer shipping or return policy questions.',
   chatbotQuickActions: [
-    { label: 'Recommend Khaddar', prompt: 'Recommend Khaddar outfits under Rs. 8,000' },
-    { label: 'Signature Scents', prompt: 'Show me fragrances in stock' },
-    { label: 'Track an Order', prompt: 'How can I track my order?' },
-    { label: 'Shipping & Returns', prompt: 'What is your shipping and 30-day return policy?' },
+    { label: 'Where Is My Order?', prompt: 'My order has not arrived yet. Can you check it?' },
+    { label: 'Return a Product', prompt: 'Can I return this product?' },
+    { label: 'How to Get Refund', prompt: 'How do I get a refund?' },
+    { label: 'Check Availability', prompt: 'Show me fragrances in stock' },
+    { label: 'Change Address', prompt: 'Can I change my delivery address?' },
+    { label: 'Under Rs. 8,000', prompt: 'Recommend Khaddar outfits under Rs. 8,000' },
   ],
 };
 
@@ -1236,11 +1238,21 @@ export async function seedDatabase(force = false): Promise<{ seeded: boolean }> 
     const existingContent = await StoreContent.findOne({ key: 'global' });
     if (existingContent) {
       let dirty = false;
-      if (/sapphire/i.test(existingContent.chatbotGreeting || '')) {
-        existingContent.chatbotGreeting = existingContent.chatbotGreeting.replace(
-          /SAPPHIRE Online Store|SAPPHIRE/gi,
-          'ShopAssist AI'
-        );
+      if (
+        /sapphire/i.test(existingContent.chatbotGreeting || '') ||
+        /mongodb/i.test(existingContent.chatbotGreeting || '') ||
+        /^Welcome to ShopAssist AI\. Your orders/i.test(existingContent.chatbotGreeting || '')
+      ) {
+        existingContent.chatbotGreeting =
+          'Welcome to ShopAssist AI! I can help you check order status, track deliveries, initiate eligible returns or refunds, check product availability, change delivery addresses, and answer shipping or return policy questions.';
+        dirty = true;
+      }
+      if (
+        !Array.isArray(existingContent.chatbotQuickActions) ||
+        existingContent.chatbotQuickActions.length < 6 ||
+        existingContent.chatbotQuickActions.some((a) => a.label === 'Signature Scents' || a.label === 'Track an Order')
+      ) {
+        existingContent.chatbotQuickActions = BOOTSTRAP_STORE_CONTENT.chatbotQuickActions;
         dirty = true;
       }
       if (Array.isArray(existingContent.newInCards)) {
@@ -1253,11 +1265,11 @@ export async function seedDatabase(force = false): Promise<{ seeded: boolean }> 
       }
       if (Array.isArray(existingContent.policies)) {
         for (const pol of existingContent.policies) {
-          if (/sapphire/i.test(pol.summary || '')) {
-            pol.summary = pol.summary.replace(
-              /SAPPHIRE Online Store|SAPPHIRE/gi,
-              'ShopAssist AI'
-            );
+          if (/sapphire/i.test(pol.summary || '') || /in mongodb/i.test(pol.summary || '')) {
+            pol.summary = pol.summary
+              .replace(/SAPPHIRE Online Store|SAPPHIRE/gi, 'ShopAssist AI')
+              .replace(/\s*in MongoDB\b/gi, '')
+              .replace(/with encrypted bcrypt credentials/gi, 'with encrypted credentials');
             dirty = true;
           }
         }

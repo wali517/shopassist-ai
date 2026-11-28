@@ -277,6 +277,52 @@ function TrackOrderContent() {
           </div>
         </div>
       )}
+
+      <div className="mt-8 border border-neutral-200 bg-neutral-50 p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-widest text-neutral-600 mb-1">
+            AI Order &amp; Delivery Assistant
+          </p>
+          <p className="text-sm font-semibold text-neutral-900">
+            Parcel delayed, need to change address, or want a refund?
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {[
+            {
+              label: 'Check Delay with AI',
+              prompt: order
+                ? `My order ${order.orderNumber} has not arrived yet. Can you check it?`
+                : 'My order has not arrived yet. Can you check it?',
+            },
+            {
+              label: 'Change Delivery Address',
+              prompt: order
+                ? `Can I change my delivery address for order ${order.orderNumber}?`
+                : 'Can I change my delivery address?',
+            },
+            {
+              label: 'Request Refund',
+              prompt: order
+                ? `I want a refund for order ${order.orderNumber}`
+                : 'I want a refund for my order',
+            },
+          ].map((btn) => (
+            <button
+              key={btn.label}
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent('shopassist:open-chat', { detail: { prompt: btn.prompt } })
+                )
+              }
+              className="text-xs px-3.5 py-2 bg-white border border-neutral-300 text-neutral-900 hover:bg-neutral-900 hover:text-white transition font-semibold"
+            >
+              {btn.label}
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

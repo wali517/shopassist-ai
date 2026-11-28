@@ -69,33 +69,37 @@ export default function AdminDashboardPage() {
   }
 
   const storeStats = [
-    { label: 'Total Orders', value: data.totalOrders.toLocaleString(), icon: ShoppingCart, color: 'text-black bg-[#f4f4f6]' },
-    { label: 'Store Revenue', value: `Rs. ${data.totalRevenue.toLocaleString()}`, icon: DollarSign, color: 'text-emerald-700 bg-emerald-50' },
-    { label: 'Customers', value: data.totalCustomers.toLocaleString(), icon: Users, color: 'text-black bg-[#f4f4f6]' },
-    { label: 'Active Products', value: data.totalProducts.toLocaleString(), icon: Package, color: 'text-amber-700 bg-amber-50' },
+    { label: 'Total Orders', value: data.totalOrders.toLocaleString(), icon: ShoppingCart, color: 'text-black bg-[#f4f4f6]', href: '/admin/orders' },
+    { label: 'Store Revenue', value: `Rs. ${data.totalRevenue.toLocaleString()}`, icon: DollarSign, color: 'text-emerald-700 bg-emerald-50', href: '/admin/orders' },
+    { label: 'Customers', value: data.totalCustomers.toLocaleString(), icon: Users, color: 'text-black bg-[#f4f4f6]', href: '/admin/customers' },
+    { label: 'Active Products', value: data.totalProducts.toLocaleString(), icon: Package, color: 'text-amber-700 bg-amber-50', href: '/admin/products' },
   ];
 
   const aiMetrics = [
-    { label: 'Total Customer Conversations', value: data.aiStats.totalConversations, icon: MessageSquare, color: 'text-black' },
-    { label: 'Resolved Conversations', value: data.aiStats.resolvedConversations, icon: CheckCircle, color: 'text-emerald-600' },
-    { label: 'Pending Tickets', value: data.aiStats.pendingTickets, icon: Clock, color: 'text-amber-600' },
-    { label: 'Return Requests', value: data.aiStats.returnRequests, icon: RotateCcw, color: 'text-rose-600' },
-    { label: 'Refund Requests', value: data.aiStats.refundRequests, icon: RefreshCw, color: 'text-orange-600' },
-    { label: 'AI Resolution Rate', value: `${data.aiStats.aiResolutionRate}%`, icon: Bot, color: 'text-black' },
-    { label: 'Customer Satisfaction', value: `${data.aiStats.customerSatisfaction} / 5`, icon: Star, color: 'text-amber-500' },
+    { label: 'Total Customer Conversations', value: data.aiStats.totalConversations, icon: MessageSquare, color: 'text-black', href: '/admin/ai-dashboard' },
+    { label: 'Resolved Conversations', value: data.aiStats.resolvedConversations, icon: CheckCircle, color: 'text-emerald-600', href: '/admin/ai-dashboard?status=resolved' },
+    { label: 'Pending Tickets', value: data.aiStats.pendingTickets, icon: Clock, color: 'text-amber-600', href: '/admin/tickets' },
+    { label: 'Return Requests', value: data.aiStats.returnRequests, icon: RotateCcw, color: 'text-rose-600', href: '/admin/returns' },
+    { label: 'Refund Requests', value: data.aiStats.refundRequests, icon: RefreshCw, color: 'text-orange-600', href: '/admin/returns' },
+    { label: 'AI Resolution Rate', value: `${data.aiStats.aiResolutionRate}%`, icon: Bot, color: 'text-black', href: '/admin/ai-dashboard?status=resolved' },
+    { label: 'Customer Satisfaction', value: `${data.aiStats.customerSatisfaction} / 5`, icon: Star, color: 'text-amber-500', href: '/admin/ai-dashboard?status=rated' },
   ];
 
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {storeStats.map((s) => (
-          <div key={s.label} className="bg-white border border-[#e5e5e5] rounded-2xl p-5 shadow-xs">
+          <Link
+            key={s.label}
+            href={s.href}
+            className="block bg-white border border-[#e5e5e5] hover:border-black rounded-2xl p-5 shadow-xs hover:shadow-sm transition-all"
+          >
             <div className={`w-10 h-10 rounded-xl flex items-center justify-center mb-4 ${s.color}`}>
               <s.icon className="w-5 h-5" />
             </div>
             <div className="text-2xl font-bold text-black">{s.value}</div>
             <div className="text-[#666666] text-xs mt-1">{s.label} (Live MongoDB)</div>
-          </div>
+          </Link>
         ))}
       </div>
 
@@ -106,7 +110,7 @@ export default function AdminDashboardPage() {
               AI Customer Support &amp; Operations Dashboard
             </h2>
             <p className="text-[#666666] text-xs mt-0.5">
-              Real-time metrics across AI sessions, tickets, returns, and refunds
+              Click any metric to inspect live AI sessions, tickets, returns, or refunds
             </p>
           </div>
           <Link href="/admin/ai-dashboard" className="text-black font-semibold hover:underline text-xs flex items-center gap-1">
@@ -116,11 +120,15 @@ export default function AdminDashboardPage() {
 
         <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
           {aiMetrics.map((m) => (
-            <div key={m.label} className="bg-[#f9f9fb] border border-[#ececec] rounded-xl p-3.5 text-center">
+            <Link
+              key={m.label}
+              href={m.href}
+              className="block bg-[#f9f9fb] border border-[#ececec] hover:border-black hover:bg-white rounded-xl p-3.5 text-center transition-all"
+            >
               <m.icon className={`w-5 h-5 mx-auto mb-2 ${m.color}`} />
               <div className="text-lg font-bold text-black">{m.value}</div>
               <div className="text-[11px] text-[#666666] mt-1 leading-tight">{m.label}</div>
-            </div>
+            </Link>
           ))}
         </div>
       </div>

@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import {
   MessageCircle,
   X,
@@ -43,7 +44,11 @@ function currentClockLabel(): string {
 }
 
 export default function ChatBot() {
+  const pathname = usePathname();
   const { settings, storefront } = useStoreData();
+  const currentProductSlug = pathname?.startsWith('/products/')
+    ? pathname.replace('/products/', '').split('/')[0]
+    : undefined;
   const [isOpen, setIsOpen] = useState(false);
   const [sessionId, setSessionId] = useState<string>('chat_initial');
   const [input, setInput] = useState('');
@@ -111,6 +116,7 @@ export default function ChatBot() {
           tabAuthenticated: Boolean(tabUser),
           userEmail: tabUser?.email,
           userName: tabUser?.name,
+          currentProductSlug,
         }),
       });
       const json = await res.json();
@@ -118,6 +124,7 @@ export default function ChatBot() {
       if (json.ticketNumber) notifyStoreSync('tickets');
       if (json.returnData) notifyStoreSync('returns');
       if (json.orderData) notifyStoreSync('orders');
+      notifyStoreSync('ai');
 
       const botMsg: ChatItem = {
         id: createClientId('a'),
@@ -147,6 +154,24 @@ export default function ChatBot() {
     }
   };
 
+  const sendMessageRef = useRef(sendMessage);
+  useEffect(() => {
+    sendMessageRef.current = sendMessage;
+  });
+
+  useEffect(() => {
+    const handleOpenChat = (event: Event) => {
+      const customEvent = event as CustomEvent<{ prompt?: string }>;
+      const prompt = customEvent.detail?.prompt?.trim();
+      setIsOpen(true);
+      if (prompt) {
+        void sendMessageRef.current(prompt);
+      }
+    };
+    window.addEventListener('shopassist:open-chat', handleOpenChat);
+    return () => window.removeEventListener('shopassist:open-chat', handleOpenChat);
+  }, []);
+
   const handleRate = async (stars: number) => {
     setRating(stars);
     try {
@@ -155,6 +180,7 @@ export default function ChatBot() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId, satisfactionRating: stars, resolved: true }),
       });
+      notifyStoreSync('ai');
     } catch {
       // ignore
     }
@@ -206,7 +232,7 @@ export default function ChatBot() {
               <div>
                 <p className="text-xs font-bold uppercase tracking-[0.12em]">{settings.aiBotName}</p>
                 <p className="text-[10px] text-gray-300 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" /> Live DB Support Agent
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" /> AI Support Agent
                 </p>
               </div>
             </div>
@@ -278,10 +304,26 @@ export default function ChatBot() {
                         </span>
                       </div>
                       <p className="text-gray-600">
-                        Tracking: <strong className="text-black">{m.orderData.trackingNumber || 'Pending'}</strong>
+                        Order Date: <strong className="text-black">{m.orderData.orderDate}</strong>
+                      </p>
+                      {m.orderData.items?.length > 0 && (
+                        <div className="text-gray-600 border-t border-gray-100 pt-1.5 space-y-0.5">
+                          {m.orderData.items.map((it, idx) => (
+                            <p key={idx} className="truncate">
+                              • {it.name} {it.size ? `(${it.size})` : ''} × {it.quantity} —{' '}
+                              <strong className="text-black">
+                                Rs. {(it.price * it.quantity).toLocaleString()}
+                              </strong>
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                      <p className="text-gray-600">
+                        Courier: <strong className="text-black">{m.orderData.carrier || 'TCS Express'}</strong> ·{' '}
+                        <strong className="text-black">{m.orderData.trackingNumber || 'Pending'}</strong>
                       </p>
                       <p className="text-gray-600">
-                        ETA: <strong className="text-black">{m.orderData.estimatedDelivery || '3-5 days'}</strong>
+                        Expected Delivery: <strong className="text-black">{m.orderData.estimatedDelivery || '3-5 days'}</strong>
                       </p>
                       <Link
                         href={`/track-order?order=${m.orderData.orderNumber}`}
@@ -305,7 +347,7 @@ export default function ChatBot() {
                         </span>
                       </div>
                       <p className="text-gray-600">
-                        Mock Refund Ref: <strong className="text-black">{m.returnData.refundReference}</strong>
+                        Refund Ref: <strong className="text-black">{m.returnData.refundReference}</strong>
                       </p>
                       <p className="text-gray-600">
                         Amount: <strong className="text-black">Rs. {m.returnData.refundAmount.toLocaleString()}</strong>
@@ -391,7 +433,7 @@ export default function ChatBot() {
                 <span className="w-2 h-2 rounded-full bg-black animate-bounce" />
                 <span className="w-2 h-2 rounded-full bg-black animate-bounce [animation-delay:0.15s]" />
                 <span className="w-2 h-2 rounded-full bg-black animate-bounce [animation-delay:0.3s]" />
-                <span className="ml-1">Checking store database...</span>
+                <span className="ml-1">Checking details...</span>
               </div>
             )}
           </div>

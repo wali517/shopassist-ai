@@ -1,10 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import AISession from '@/lib/models/AISession';
+import User from '@/lib/models/User';
+import Ticket from '@/lib/models/Ticket';
 import { auth } from '@/lib/auth';
 import { getAdminFromRequest } from '@/lib/adminAuth';
 import { processAIChat } from '@/lib/ai';
 import { ensureSeeded } from '@/lib/seed';
+
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildFullMatchRegex(rawQuery: string): RegExp {
+  const qClean = rawQuery.trim().replace(/\s+/g, ' ');
+  const escaped = escapeRegex(qClean).replace(/\s+/g, '\\s+');
+  const startsWord = /^[a-zA-Z0-9]/.test(qClean);
+  const endsWord = /[a-zA-Z0-9]$/.test(qClean);
+  const pattern = `${startsWord ? '(?:^|[^a-zA-Z0-9])' : ''}${escaped}${endsWord ? '(?=$|[^a-zA-Z0-9])' : ''}`;
+  return new RegExp(pattern, 'i');
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -15,25 +30,109 @@ export async function GET(request: NextRequest) {
     await connectDB();
     await ensureSeeded();
 
-    const sessions = await AISession.find({})
-      .populate('user', 'name email')
-      .populate('relatedTicket', 'ticketNumber status')
-      .sort({ updatedAt: -1 })
-      .limit(50)
-      .lean();
+    const searchParams = request.nextUrl.searchParams;
+    const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1);
+    const limit = Math.min(50, Math.max(1, Number.parseInt(searchParams.get('limit') || '10', 10) || 10));
+    const intentFilter = (searchParams.get('intent') || 'all').trim();
+    const statusFilter = (searchParams.get('status') || 'all').trim();
+    const rawQuery = (searchParams.get('q') || '').trim();
 
-    const totalConversations = await AISession.countDocuments();
-    const resolvedConversations = await AISession.countDocuments({ resolved: true });
-    const escalatedConversations = await AISession.countDocuments({ escalated: true });
+    const andConditions: Record<string, unknown>[] = [];
 
-    const ratingAgg = await AISession.aggregate([
-      { $match: { satisfactionRating: { $exists: true, $gt: 0 } } },
-      { $group: { _id: null, avg: { $avg: '$satisfactionRating' }, count: { $sum: 1 } } },
-    ]);
+    if (intentFilter && intentFilter !== 'all') {
+      if (intentFilter === 'general_inquiry') {
+        andConditions.push({
+          $or: [
+            { primaryIntent: 'general_inquiry' },
+            { primaryIntent: { $exists: false } },
+            { primaryIntent: null },
+            { primaryIntent: '' },
+          ],
+        });
+      } else {
+        andConditions.push({ primaryIntent: intentFilter });
+      }
+    }
 
-    const intentAgg = await AISession.aggregate([
-      { $group: { _id: '$primaryIntent', count: { $sum: 1 } } },
-      { $sort: { count: -1 } },
+    if (statusFilter === 'resolved') {
+      andConditions.push({ resolved: true });
+    } else if (statusFilter === 'escalated') {
+      andConditions.push({ escalated: true });
+    } else if (statusFilter === 'active') {
+      andConditions.push({ escalated: { $ne: true }, resolved: { $ne: true } });
+    } else if (statusFilter === 'rated') {
+      andConditions.push({ satisfactionRating: { $exists: true, $gt: 0 } });
+    }
+
+    if (rawQuery) {
+      const fullRe = buildFullMatchRegex(rawQuery);
+      const qUnderscore = rawQuery.trim().replace(/\s+/g, '_');
+      const intentUnderscoreRe = new RegExp(`^${escapeRegex(qUnderscore)}$`, 'i');
+
+      const [matchedUsers, matchedTickets] = await Promise.all([
+        User.find({ $or: [{ name: fullRe }, { email: fullRe }] })
+          .select('_id')
+          .lean(),
+        Ticket.find({ ticketNumber: fullRe }).select('_id').lean(),
+      ]);
+
+      const searchOr: Record<string, unknown>[] = [
+        { sessionId: fullRe },
+        { guestEmail: fullRe },
+        { orderNumberContext: fullRe },
+        { primaryIntent: fullRe },
+        { primaryIntent: intentUnderscoreRe },
+        { 'messages.content': fullRe },
+        { 'messages.actionsTaken': fullRe },
+      ];
+
+      if (matchedUsers.length > 0) {
+        searchOr.push({ user: { $in: matchedUsers.map((u) => u._id) } });
+      }
+      if (matchedTickets.length > 0) {
+        searchOr.push({ relatedTicket: { $in: matchedTickets.map((t) => t._id) } });
+      }
+
+      andConditions.push({ $or: searchOr });
+    }
+
+    const mongoFilter =
+      andConditions.length === 0
+        ? {}
+        : andConditions.length === 1
+        ? andConditions[0]
+        : { $and: andConditions };
+
+    const skip = (page - 1) * limit;
+
+    const [
+      sessions,
+      totalMatching,
+      totalConversations,
+      resolvedConversations,
+      escalatedConversations,
+      ratingAgg,
+      intentAgg,
+    ] = await Promise.all([
+      AISession.find(mongoFilter)
+        .populate('user', 'name email')
+        .populate('relatedTicket', 'ticketNumber status')
+        .sort({ updatedAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      AISession.countDocuments(mongoFilter),
+      AISession.countDocuments(),
+      AISession.countDocuments({ resolved: true }),
+      AISession.countDocuments({ escalated: true }),
+      AISession.aggregate([
+        { $match: { satisfactionRating: { $exists: true, $gt: 0 } } },
+        { $group: { _id: null, avg: { $avg: '$satisfactionRating' }, count: { $sum: 1 } } },
+      ]),
+      AISession.aggregate([
+        { $group: { _id: '$primaryIntent', count: { $sum: 1 } } },
+        { $sort: { count: -1 } },
+      ]),
     ]);
 
     const avgSatisfaction = ratingAgg[0]?.avg ? Number(ratingAgg[0].avg.toFixed(1)) : 4.8;
@@ -43,6 +142,13 @@ export async function GET(request: NextRequest) {
       success: true,
       data: {
         sessions,
+        pagination: {
+          page,
+          limit,
+          totalMatching,
+          totalPages: Math.max(1, Math.ceil(totalMatching / limit)),
+          hasMore: skip + sessions.length < totalMatching,
+        },
         stats: {
           totalConversations,
           resolvedConversations,
@@ -73,6 +179,7 @@ export async function POST(request: NextRequest) {
       userEmail: clientEmail,
       userName: clientName,
       tabAuthenticated,
+      currentProductSlug,
     } = body;
 
     if (!message || typeof message !== 'string') {
@@ -100,6 +207,8 @@ export async function POST(request: NextRequest) {
     const history = aiSession.messages.slice(-8).map((m) => ({
       role: m.role,
       content: m.content,
+      intent: m.intent,
+      actionsTaken: m.actionsTaken,
     }));
 
     const result = await processAIChat({
@@ -109,6 +218,7 @@ export async function POST(request: NextRequest) {
       userEmail: effectiveSessionEmail || (allowSessionUser ? aiSession.guestEmail : undefined) || clientEmail,
       userName: effectiveSessionName || clientName,
       orderNumberContext: orderNumberContext || aiSession.orderNumberContext,
+      currentProductSlug: typeof currentProductSlug === 'string' ? currentProductSlug : undefined,
       history,
     });
 
