@@ -3,11 +3,15 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Eye } from 'lucide-react';
+import AdminPagination from '@/components/admin/AdminPagination';
+import { SkeletonBox } from '@/components/ui/Skeletons';
 
 export default function AdminCustomersPage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [customers, setCustomers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   useEffect(() => {
     fetch('/api/users', { cache: 'no-store' })
@@ -15,6 +19,10 @@ export default function AdminCustomersPage() {
       .then((j) => setCustomers(j.data || []))
       .finally(() => setLoading(false));
   }, []);
+
+  const totalPages = Math.max(1, Math.ceil(customers.length / Math.max(1, pageSize)));
+  const currentPage = Math.min(page, totalPages);
+  const paginatedCustomers = customers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   return (
     <div className="bg-white border border-[#e5e5e5] rounded-2xl overflow-hidden shadow-xs">
@@ -37,13 +45,18 @@ export default function AdminCustomersPage() {
           </thead>
           <tbody className="divide-y divide-[#f2f2f2]">
             {loading ? (
-              <tr>
-                <td colSpan={6} className="p-8 text-center text-neutral-500">
-                  Loading customers...
-                </td>
-              </tr>
+              Array.from({ length: 6 }).map((_, rIdx) => (
+                <tr key={rIdx}>
+                  <td className="p-4"><SkeletonBox className="h-3.5 w-28" /></td>
+                  <td className="p-4"><SkeletonBox className="h-3.5 w-40" /></td>
+                  <td className="p-4"><SkeletonBox className="h-3.5 w-10" /></td>
+                  <td className="p-4"><SkeletonBox className="h-3.5 w-20" /></td>
+                  <td className="p-4"><SkeletonBox className="h-5 w-16 rounded-full" /></td>
+                  <td className="p-4 text-right"><SkeletonBox className="h-7 w-20 ml-auto rounded-lg" /></td>
+                </tr>
+              ))
             ) : (
-              customers.map((c) => (
+              paginatedCustomers.map((c) => (
                 <tr key={c._id} className="hover:bg-[#fafafa]">
                   <td className="p-4 text-black font-semibold">{c.name}</td>
                   <td className="p-4 text-[#444444]">{c.email}</td>
@@ -65,7 +78,7 @@ export default function AdminCustomersPage() {
                   <td className="p-4 text-right">
                     <Link
                       href={`/admin/customers/${c._id}`}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] border border-[#e5e5e5] bg-white hover:bg-black hover:text-white text-black transition-colors"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] border border-[#e5e5e5] bg-white hover:border-black hover:bg-black hover:text-white text-black transition-colors"
                     >
                       <Eye className="w-3.5 h-3.5" /> Manage
                     </Link>
@@ -76,6 +89,18 @@ export default function AdminCustomersPage() {
           </tbody>
         </table>
       </div>
+
+      <AdminPagination
+        page={currentPage}
+        pageSize={pageSize}
+        totalItems={customers.length}
+        itemLabel="customers"
+        onPageChange={setPage}
+        onPageSizeChange={(sz) => {
+          setPageSize(sz);
+          setPage(1);
+        }}
+      />
     </div>
   );
 }

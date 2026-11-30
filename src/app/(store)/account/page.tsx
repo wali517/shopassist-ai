@@ -8,6 +8,7 @@ import { User, Package, MapPin, RotateCcw, Lock, LogOut, Plus, Trash2 } from 'lu
 import Breadcrumb from '@/components/store/Breadcrumb';
 import OrderCard from '@/components/store/OrderCard';
 import Input from '@/components/ui/Input';
+import { AdminDetailSkeleton } from '@/components/ui/Skeletons';
 import { getTabSession, clearTabSession } from '@/lib/tabAuth';
 import toast from 'react-hot-toast';
 
@@ -139,7 +140,11 @@ export default function AccountPage() {
   };
 
   if (status === 'loading' || !session) {
-    return <div className="p-16 text-center text-sm text-gray-500">Loading your account...</div>;
+    return (
+      <div className="max-w-[1280px] mx-auto px-4 md:px-8 py-12">
+        <AdminDetailSkeleton />
+      </div>
+    );
   }
 
   return (

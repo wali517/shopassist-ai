@@ -6,6 +6,7 @@ import { Search } from 'lucide-react';
 import Breadcrumb from '@/components/store/Breadcrumb';
 import ProductGrid from '@/components/store/ProductGrid';
 import type { StoreProductCardData } from '@/components/store/ProductCard';
+import { ProductGridSkeleton, SkeletonBox } from '@/components/ui/Skeletons';
 
 function SearchContent() {
   const searchParams = useSearchParams();
@@ -67,7 +68,7 @@ function SearchContent() {
       </div>
 
       {loading ? (
-        <p className="text-sm text-gray-500">Searching MongoDB catalog...</p>
+        <ProductGridSkeleton count={8} />
       ) : (
         <ProductGrid products={products} columns={4} />
       )}
@@ -77,7 +78,17 @@ function SearchContent() {
 
 export default function SearchPage() {
   return (
-    <Suspense fallback={<div className="p-16 text-center text-sm">Loading search...</div>}>
+    <Suspense
+      fallback={
+        <div className="max-w-[1440px] mx-auto px-4 md:px-8 pb-20">
+          <div className="py-8 max-w-xl space-y-3">
+            <SkeletonBox className="h-7 w-56" />
+            <SkeletonBox className="h-11 w-full rounded-[10px]" />
+          </div>
+          <ProductGridSkeleton count={8} />
+        </div>
+      }
+    >
       <SearchContent />
     </Suspense>
   );

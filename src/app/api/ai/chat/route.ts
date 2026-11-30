@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
 
     const searchParams = request.nextUrl.searchParams;
     const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1);
-    const limit = Math.min(50, Math.max(1, Number.parseInt(searchParams.get('limit') || '10', 10) || 10));
+    const limit = Math.min(500, Math.max(1, Number.parseInt(searchParams.get('limit') || '20', 10) || 20));
     const intentFilter = (searchParams.get('intent') || 'all').trim();
     const statusFilter = (searchParams.get('status') || 'all').trim();
     const rawQuery = (searchParams.get('q') || '').trim();
@@ -115,6 +115,7 @@ export async function GET(request: NextRequest) {
       intentAgg,
     ] = await Promise.all([
       AISession.find(mongoFilter)
+        .select('-messages.sources -messages.actionsTaken -__v')
         .populate('user', 'name email')
         .populate('relatedTicket', 'ticketNumber status')
         .sort({ updatedAt: -1 })

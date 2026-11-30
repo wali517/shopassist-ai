@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, KeyRound } from 'lucide-react';
+import { AdminDetailSkeleton } from '@/components/ui/Skeletons';
 import toast from 'react-hot-toast';
 
 export default function AdminCustomerDetailPage() {
@@ -27,14 +28,14 @@ export default function AdminCustomerDetailPage() {
     });
     const j = await res.json();
     if (j.success) {
-      toast.success('Client password updated in MongoDB!');
+      toast.success('Client password updated!');
       setNewPassword('');
     } else {
       toast.error(j.error || 'Failed');
     }
   };
 
-  if (!data) return <div className="p-8 text-neutral-500 text-sm">Loading customer...</div>;
+  if (!data) return <AdminDetailSkeleton />;
 
   return (
     <div className="space-y-6 max-w-4xl">
@@ -70,7 +71,7 @@ export default function AdminCustomerDetailPage() {
             <KeyRound className="w-4 h-4" /> Client Panel Password Setting
           </h3>
           <p className="text-xs text-[#666666]">
-            Set or reset this customer&apos;s login password in MongoDB.
+            Set or reset this customer&apos;s login password.
           </p>
           <input
             type="password"

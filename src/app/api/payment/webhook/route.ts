@@ -2,8 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import connectDB from '@/lib/mongodb';
 import Order from '@/lib/models/Order';
+import Return from '@/lib/models/Return';
 import { getStripe } from '@/lib/stripe';
-import { sendOrderConfirmationEmail, sendPaymentFailedEmail } from '@/lib/email';
+import {
+  cancelAndRefundOrder,
+  confirmOrderStripePayment,
+  syncOrderStripeFailure,
+} from '@/lib/orderLifecycle';
 
 export async function POST(request: NextRequest) {
   try {
@@ -25,52 +30,72 @@ export async function POST(request: NextRequest) {
     if (event.type === 'payment_intent.succeeded') {
       const pi = event.data.object as Stripe.PaymentIntent;
       const order = await Order.findOne({ stripePaymentIntentId: pi.id });
-      if (order && order.paymentStatus !== 'paid') {
-        order.paymentStatus = 'paid';
-        order.status = 'confirmed';
-        order.statusHistory.push({
-          status: 'confirmed',
-          timestamp: new Date(),
-          note: `Stripe webhook payment confirmed (${pi.id})`,
+      if (order) {
+        await confirmOrderStripePayment({
+          order,
+          paymentIntentId: pi.id,
+          sourceLabel: 'Stripe webhook payment confirmed',
         });
-        await order.save();
-        if (order.guestEmail || order.shippingAddress.email) {
-          await sendOrderConfirmationEmail({
-            orderNumber: order.orderNumber,
-            email: order.guestEmail || order.shippingAddress.email || '',
-            customerName: order.shippingAddress.name,
-            total: order.total,
-            items: order.items,
-            estimatedDelivery: order.estimatedDelivery,
-          });
-        }
       }
     } else if (event.type === 'payment_intent.payment_failed') {
       const pi = event.data.object as Stripe.PaymentIntent;
-      const failedOrder = await Order.findOneAndUpdate(
-        { stripePaymentIntentId: pi.id },
-        {
-          paymentStatus: 'failed',
-          $push: { statusHistory: { status: 'pending', timestamp: new Date(), note: 'Payment failed' } },
-        },
-        { new: true }
-      );
-      const email = failedOrder?.guestEmail || failedOrder?.shippingAddress?.email;
-      if (failedOrder && email) {
-        await sendPaymentFailedEmail({
-          email,
-          customerName: failedOrder.shippingAddress?.name || 'Customer',
-          orderNumber: failedOrder.orderNumber,
-          total: failedOrder.total,
+      const order = await Order.findOne({ stripePaymentIntentId: pi.id });
+      if (order) {
+        await syncOrderStripeFailure({
+          order,
+          declineReason: pi.last_payment_error?.message || 'Stripe card payment failed',
+          sendEmail: true,
+        });
+      }
+    } else if (event.type === 'payment_intent.canceled') {
+      const pi = event.data.object as Stripe.PaymentIntent;
+      const order = await Order.findOne({ stripePaymentIntentId: pi.id });
+      if (order && order.status !== 'cancelled') {
+        await cancelAndRefundOrder({
+          order,
+          actor: 'webhook',
+          reason: `Stripe PaymentIntent cancelled (${pi.id})`,
+          sendEmail: true,
         });
       }
     } else if (event.type === 'charge.refunded') {
       const charge = event.data.object as Stripe.Charge;
-      if (charge.payment_intent) {
-        await Order.findOneAndUpdate(
-          { stripePaymentIntentId: charge.payment_intent.toString() },
-          { paymentStatus: 'refunded', status: 'refunded' }
-        );
+      const piId =
+        typeof charge.payment_intent === 'string'
+          ? charge.payment_intent
+          : charge.payment_intent?.id;
+      if (piId) {
+        const order = await Order.findOne({ stripePaymentIntentId: piId });
+        if (order) {
+          const latestRefundId = charge.refunds?.data?.[0]?.id || order.refundReference;
+          const amountPKR = Math.round((charge.amount_refunded || 0) / 100) || order.total;
+          const nextStatus = order.status === 'cancelled' ? 'cancelled' : 'refunded';
+          const alreadyRecorded =
+            order.paymentStatus === 'refunded' &&
+            (!latestRefundId || order.refundReference === latestRefundId);
+
+          if (!alreadyRecorded) {
+            order.paymentStatus = 'refunded';
+            order.status = nextStatus;
+            order.refundAmount = amountPKR;
+            if (latestRefundId) order.refundReference = latestRefundId;
+            order.statusHistory.push({
+              status: nextStatus,
+              timestamp: new Date(),
+              note: `Stripe refund synced (${latestRefundId || piId})`,
+            });
+            await order.save();
+          }
+
+          await Return.updateMany(
+            { order: order._id, status: { $ne: 'rejected' } },
+            {
+              status: 'refunded',
+              refundStatus: 'completed',
+              ...(latestRefundId ? { refundReference: latestRefundId } : {}),
+            }
+          );
+        }
       }
     }
 

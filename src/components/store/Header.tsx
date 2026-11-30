@@ -26,8 +26,6 @@ import { useCart, useSearch, useStoreData } from '@/components/providers/Provide
 import { notifyStoreSync } from '@/lib/sync';
 import { getTabSession, markTabSession, clearTabSession, type TabAuthSession } from '@/lib/tabAuth';
 
-const CORE_SAPPHIRE_SLUGS = new Set(['ready-to-wear', 'unstitched', 'west', 'fragrances']);
-
 export default function Header() {
   const pathname = usePathname();
   const router = useRouter();
@@ -89,8 +87,18 @@ export default function Header() {
   const baseDrawerItems = activeTabGroup?.items || [];
   const editSpotlights = storefront?.editSpotlights || [];
 
+  const existingDrawerSlugs = new Set(
+    (storefront?.drawerTabs || []).flatMap((g) =>
+      g.items
+        .map((item) => {
+          const m = item.href.match(/\/category\/([a-z0-9-]+)/i);
+          return m ? m[1].toLowerCase() : '';
+        })
+        .filter(Boolean)
+    )
+  );
   const customAdminCategories = liveCategories
-    .filter((c) => !CORE_SAPPHIRE_SLUGS.has(c.slug))
+    .filter((c) => !existingDrawerSlugs.has(c.slug.toLowerCase()))
     .map((c) => ({
       label: c.name.toUpperCase(),
       href: `/category/${c.slug}`,

@@ -2,10 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import connectDB from '@/lib/mongodb';
 import Order, { OrderStatus } from '@/lib/models/Order';
-import Product from '@/lib/models/Product';
 import { auth } from '@/lib/auth';
 import { getAdminFromRequest } from '@/lib/adminAuth';
 import { sendOrderTrackingEmail } from '@/lib/email';
+import { cancelAndRefundOrder, refundOrderPayment } from '@/lib/orderLifecycle';
 
 function extractUserId(user: unknown): string | undefined {
   if (!user) return undefined;
@@ -87,15 +87,68 @@ export async function PUT(
     if (trackingNumber !== undefined) order.trackingNumber = trackingNumber;
     if (trackingCarrier !== undefined) order.trackingCarrier = trackingCarrier;
 
-    if (status && validStatuses.includes(status)) {
-      if (status === 'cancelled' && order.status !== 'cancelled') {
-        order.cancelledAt = new Date();
-        order.cancellationReason = note || 'Cancelled by Admin';
-        // Restore product stock
-        for (const item of order.items) {
-          await Product.findByIdAndUpdate(item.product, { $inc: { stock: item.quantity } });
-        }
+    // Automatic Stripe cancel + refund movement when admin cancels
+    if (status === 'cancelled' && order.status !== 'cancelled') {
+      const cancelRes = await cancelAndRefundOrder({
+        order,
+        actor: 'admin',
+        reason: note || 'Cancelled by Admin',
+        sendEmail,
+      });
+      return NextResponse.json({
+        success: true,
+        data: cancelRes.order,
+        refunded: cancelRes.refunded,
+        refundReference: cancelRes.refundReference,
+        emailStatus: cancelRes.emailStatus,
+      });
+    }
+
+    // Automatic Stripe refund when admin marks refunded or paymentStatus='refunded'
+    if (
+      (status === 'refunded' || paymentStatus === 'refunded') &&
+      order.paymentStatus !== 'refunded'
+    ) {
+      const refundRes = await refundOrderPayment({
+        order,
+        actor: 'admin',
+        note: note || undefined,
+        preserveCancelledStatus: status !== 'refunded' && order.status === 'cancelled',
+      });
+
+      const userObj = order.user as unknown as { email?: string; name?: string } | null;
+      const targetEmail = order.guestEmail || order.shippingAddress.email || userObj?.email;
+      const targetName = order.guestName || order.shippingAddress.name || userObj?.name || 'Valued Customer';
+
+      let emailStatus = null;
+      if (sendEmail && targetEmail) {
+        emailStatus = await sendOrderTrackingEmail({
+          orderNumber: order.orderNumber,
+          email: targetEmail,
+          customerName: targetName,
+          status: refundRes.order.status,
+          trackingNumber: refundRes.order.trackingNumber,
+          carrier: refundRes.order.trackingCarrier,
+          note:
+            note ||
+            (refundRes.refundReference
+              ? `Stripe refund completed (Ref: ${refundRes.refundReference}, Rs. ${(
+                  refundRes.order.refundAmount || refundRes.order.total
+                ).toLocaleString()}).`
+              : 'Order refund completed.'),
+        });
       }
+
+      return NextResponse.json({
+        success: true,
+        data: refundRes.order,
+        refunded: refundRes.refunded,
+        refundReference: refundRes.refundReference,
+        emailStatus,
+      });
+    }
+
+    if (status && validStatuses.includes(status)) {
       order.status = status;
       order.statusHistory.push({
         status,
@@ -180,35 +233,22 @@ export async function DELETE(
       );
     }
 
-    order.status = 'cancelled';
-    order.cancelledAt = new Date();
-    order.cancellationReason = admin ? 'Cancelled by administrator' : 'Cancelled by customer';
-    order.statusHistory.push({
-      status: 'cancelled',
-      timestamp: new Date(),
-      note: order.cancellationReason,
+    const cancelRes = await cancelAndRefundOrder({
+      order,
+      actor: admin ? 'admin' : 'customer',
+      sendEmail: true,
     });
-    await order.save();
 
-    for (const item of order.items) {
-      await Product.findByIdAndUpdate(item.product, { $inc: { stock: item.quantity } });
-    }
-
-    const userObj = order.user as unknown as { email?: string; name?: string } | null;
-    const targetEmail = order.guestEmail || order.shippingAddress.email || userObj?.email;
-    const targetName = order.guestName || order.shippingAddress.name || userObj?.name || 'Customer';
-
-    if (targetEmail) {
-      await sendOrderTrackingEmail({
-        orderNumber: order.orderNumber,
-        email: targetEmail,
-        customerName: targetName,
-        status: 'cancelled',
-        note: order.cancellationReason,
-      });
-    }
-
-    return NextResponse.json({ success: true, message: 'Order cancelled and email sent', data: order });
+    return NextResponse.json({
+      success: true,
+      message: cancelRes.refunded
+        ? `Order cancelled, Stripe refund issued (${cancelRes.refundReference}), and email sent`
+        : 'Order cancelled and email sent',
+      refunded: cancelRes.refunded,
+      refundReference: cancelRes.refundReference,
+      data: cancelRes.order,
+      emailStatus: cancelRes.emailStatus,
+    });
   } catch (error) {
     console.error('DELETE /api/orders/[id] error:', error);
     return NextResponse.json({ success: false, error: 'Failed to cancel order' }, { status: 500 });

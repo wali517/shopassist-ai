@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { subscribeStoreSync } from '@/lib/sync';
+import { AdminDashboardSkeleton } from '@/components/ui/Skeletons';
 import {
   ShoppingCart,
   DollarSign,
@@ -61,7 +62,7 @@ export default function AdminDashboardPage() {
   }, [loadDashboard]);
 
   if (loading) {
-    return <div className="p-8 text-neutral-500 text-sm">Loading live MongoDB metrics...</div>;
+    return <AdminDashboardSkeleton />;
   }
 
   if (!data) {
@@ -98,7 +99,7 @@ export default function AdminDashboardPage() {
               <s.icon className="w-5 h-5" />
             </div>
             <div className="text-2xl font-bold text-black">{s.value}</div>
-            <div className="text-[#666666] text-xs mt-1">{s.label} (Live MongoDB)</div>
+            <div className="text-[#666666] text-xs mt-1">{s.label}</div>
           </Link>
         ))}
       </div>

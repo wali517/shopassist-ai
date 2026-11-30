@@ -1,12 +1,15 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { signOut, useSession } from 'next-auth/react';
 import Link from 'next/link';
 import Breadcrumb from '@/components/store/Breadcrumb';
 import SafeImage from '@/components/ui/SafeImage';
+import ConfirmModal from '@/components/ui/ConfirmModal';
+import { AdminDetailSkeleton } from '@/components/ui/Skeletons';
 import { getTabSession, clearTabSession } from '@/lib/tabAuth';
+import { notifyStoreSync, subscribeStoreSync } from '@/lib/sync';
 import toast from 'react-hot-toast';
 
 export default function AccountOrderDetailPage() {
@@ -16,6 +19,18 @@ export default function AccountOrderDetailPage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [order, setOrder] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+
+  const orderId = params?.id;
+
+  const loadOrder = useCallback(() => {
+    if (!orderId || status !== 'authenticated') return;
+    fetch(`/api/orders/${orderId}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((j) => setOrder(j.data || null))
+      .finally(() => setLoading(false));
+  }, [orderId, status]);
 
   useEffect(() => {
     const tab = getTabSession();
@@ -25,30 +40,65 @@ export default function AccountOrderDetailPage() {
       router.replace('/auth/login');
       return;
     }
-    if (!params?.id || status !== 'authenticated') return;
-    fetch(`/api/orders/${params.id}`)
-      .then((r) => r.json())
-      .then((j) => setOrder(j.data || null))
-      .finally(() => setLoading(false));
-  }, [params?.id, status, router]);
+    loadOrder();
+    return subscribeStoreSync((topic) => {
+      if (topic === 'all' || topic === 'orders' || topic === 'returns') {
+        loadOrder();
+      }
+    });
+  }, [status, router, loadOrder]);
 
   const cancelOrder = async () => {
     if (!order) return;
-    const res = await fetch(`/api/orders/${order._id}`, { method: 'DELETE' });
-    const j = await res.json();
-    if (j.success) {
-      setOrder(j.data);
-      toast.success('Order cancelled and notification sent.');
-    } else {
-      toast.error(j.error || 'Could not cancel');
+    setCancelling(true);
+    try {
+      const res = await fetch(`/api/orders/${order._id}`, { method: 'DELETE' });
+      const j = await res.json();
+      if (j.success) {
+        setOrder(j.data);
+        setCancelModalOpen(false);
+        notifyStoreSync('orders');
+        notifyStoreSync('returns');
+        notifyStoreSync('ai');
+        toast.success(
+          j.refunded
+            ? `Order cancelled & automatic Stripe refund issued (${j.refundReference})`
+            : 'Order cancelled and notification sent.'
+        );
+      } else {
+        toast.error(j.error || 'Could not cancel');
+      }
+    } finally {
+      setCancelling(false);
     }
   };
 
-  if (loading) return <div className="p-16 text-center text-sm">Loading order details...</div>;
+  if (loading) {
+    return (
+      <div className="max-w-[1000px] mx-auto px-4 md:px-8 py-12">
+        <AdminDetailSkeleton />
+      </div>
+    );
+  }
   if (!order) return <div className="p-16 text-center text-sm">Order not found.</div>;
 
   return (
     <div className="max-w-[1000px] mx-auto px-4 md:px-8 pb-20">
+      <ConfirmModal
+        open={cancelModalOpen}
+        title="Cancel Order?"
+        message={
+          order.paymentMethod === 'stripe' && order.paymentStatus === 'paid'
+            ? `Cancel order ${order.orderNumber}? Your Stripe payment of Rs. ${order.total.toLocaleString()} will be refunded automatically.`
+            : `Are you sure you want to cancel order ${order.orderNumber}?`
+        }
+        confirmLabel="Cancel Order"
+        variant="danger"
+        loading={cancelling}
+        onCancel={() => setCancelModalOpen(false)}
+        onConfirm={() => void cancelOrder()}
+      />
+
       <Breadcrumb items={[{ label: 'My Account', href: '/account' }, { label: order.orderNumber }]} />
 
       <div className="py-6 flex flex-wrap items-center justify-between gap-4 border-b border-[#e5e5e5] mb-6">
@@ -61,7 +111,11 @@ export default function AccountOrderDetailPage() {
             Live Tracking
           </Link>
           {['pending', 'confirmed'].includes(order.status) && (
-            <button onClick={cancelOrder} className="px-4 py-2 border border-red-600 text-red-600 rounded-[8px] text-xs font-semibold uppercase">
+            <button
+              type="button"
+              onClick={() => setCancelModalOpen(true)}
+              className="px-4 py-2 border border-red-600 text-red-600 rounded-[8px] text-xs font-semibold uppercase cursor-pointer"
+            >
               Cancel Order
             </button>
           )}
@@ -90,8 +144,11 @@ export default function AccountOrderDetailPage() {
         </div>
         <div className="border rounded-xl p-5 space-y-2 text-xs">
           <h2 className="font-bold uppercase tracking-wider mb-2">Delivery & Payment</h2>
-          <p><strong>Status:</strong> {order.status.toUpperCase()}</p>
+          <p><strong>Status:</strong> {order.status.replace('_', ' ').toUpperCase()}</p>
           <p><strong>Payment:</strong> {order.paymentMethod.toUpperCase()} ({order.paymentStatus.toUpperCase()})</p>
+          {order.refundReference && (
+            <p className="text-emerald-700"><strong>Refund Reference:</strong> {order.refundReference}</p>
+          )}
           <p><strong>Address:</strong> {order.shippingAddress.street}, {order.shippingAddress.city}</p>
           <p className="text-base font-bold pt-2 border-t">Total: Rs. {order.total.toLocaleString()}</p>
         </div>

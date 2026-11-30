@@ -30,6 +30,7 @@ export async function GET(request: NextRequest) {
     if (priority && priority !== 'all') filter.priority = priority;
 
     const tickets = await Ticket.find(filter)
+      .select('-__v')
       .populate('user', 'name email')
       .populate('relatedOrder', 'orderNumber status')
       .sort({ updatedAt: -1 })

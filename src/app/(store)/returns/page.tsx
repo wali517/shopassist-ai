@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { RotateCcw, CheckCircle2, Info } from 'lucide-react';
 import { notifyStoreSync } from '@/lib/sync';
 import Breadcrumb from '@/components/store/Breadcrumb';
+import { SkeletonBox } from '@/components/ui/Skeletons';
 import toast from 'react-hot-toast';
 
 function ReturnsContent() {
@@ -174,7 +175,14 @@ function ReturnsContent() {
 
 export default function ReturnsPage() {
   return (
-    <Suspense fallback={<div className="p-16 text-center text-sm">Loading returns portal...</div>}>
+    <Suspense
+      fallback={
+        <div className="max-w-[960px] mx-auto px-4 md:px-8 py-12 space-y-6">
+          <SkeletonBox className="h-8 w-64 mx-auto" />
+          <SkeletonBox className="h-72 w-full rounded-2xl" />
+        </div>
+      }
+    >
       <ReturnsContent />
     </Suspense>
   );

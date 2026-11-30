@@ -106,23 +106,24 @@ export interface StorefrontContentData {
   }[];
   chatbotGreeting: string;
   chatbotQuickActions: { label: string; prompt: string }[];
+  categoryQuickLinks?: { label: string; href: string }[];
+  sizeChart?: { size: string; chest: string; shoulder: string; length: string }[];
 }
 
 const DEFAULT_SETTINGS: PublicStoreSettings = {
-  storeName: 'ShopAssist AI',
-  supportEmail: 'wecare@shopassistai.com',
-  supportPhone: '+92 (0)42 111-738-245',
-  address:
-    '1.5-Km, Defence Road, Bhobtian Chowk, Off Raiwind Road, Opposite The University of Lahore, Lahore - 54000, Pakistan',
+  storeName: '',
+  supportEmail: '',
+  supportPhone: '',
+  address: '',
   freeShippingThreshold: 2000,
   standardShippingCost: 200,
   expressShippingCost: 450,
   returnWindowDays: 30,
   stripeEnabled: true,
-  stripePublishableKey: process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || '',
+  stripePublishableKey: '',
   codEnabled: true,
   aiEnabled: true,
-  aiBotName: 'ShopAssist AI',
+  aiBotName: '',
 };
 
 interface CartState {
@@ -338,11 +339,45 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function StoreDataProvider({ children }: { children: React.ReactNode }) {
-  const [settings, setSettings] = useState<PublicStoreSettings>(DEFAULT_SETTINGS);
-  const [categories, setCategories] = useState<LiveCategory[]>([]);
-  const [storefront, setStorefront] = useState<StorefrontContentData | null>(null);
+export function StoreDataProvider({
+  children,
+  initialData,
+}: {
+  children: React.ReactNode;
+  initialData?: {
+    settings: PublicStoreSettings;
+    categories: LiveCategory[];
+    storefront: StorefrontContentData | null;
+  };
+}) {
+  const [settings, setSettings] = useState<PublicStoreSettings>(
+    initialData?.settings || DEFAULT_SETTINGS
+  );
+  const [categories, setCategories] = useState<LiveCategory[]>(initialData?.categories || []);
+  const [storefront, setStorefront] = useState<StorefrontContentData | null>(
+    initialData?.storefront || null
+  );
   const [adminUser, setAdminUser] = useState<AdminUserInfo | null>(null);
+  const hasServerInitialData = Boolean(initialData);
+
+  const checkAdminSessionOnly = useCallback(async () => {
+    try {
+      const tabAuth = getTabSession();
+      if (tabAuth?.role !== 'admin') {
+        setAdminUser(null);
+        return;
+      }
+      const authRes = await fetch('/api/admin/auth?optional=1', { cache: 'no-store' });
+      if (authRes.ok) {
+        const authJson = await authRes.json();
+        setAdminUser(authJson.authenticated && tabAuth?.role === 'admin' ? authJson.user : null);
+      } else {
+        setAdminUser(null);
+      }
+    } catch {
+      setAdminUser(null);
+    }
+  }, []);
 
   const refreshStoreData = useCallback(async () => {
     try {
@@ -389,7 +424,11 @@ export function StoreDataProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void Promise.resolve().then(() => refreshStoreData());
+    if (hasServerInitialData) {
+      void Promise.resolve().then(() => checkAdminSessionOnly());
+    } else {
+      void Promise.resolve().then(() => refreshStoreData());
+    }
     return subscribeStoreSync((topic) => {
       if (
         topic === 'all' ||
@@ -401,7 +440,7 @@ export function StoreDataProvider({ children }: { children: React.ReactNode }) {
         void refreshStoreData();
       }
     });
-  }, [refreshStoreData]);
+  }, [hasServerInitialData, checkAdminSessionOnly, refreshStoreData]);
 
   return (
     <StoreDataContext.Provider
@@ -446,13 +485,11 @@ export function useStoreData(): StoreDataContextValue {
 export default function Providers({ children }: { children: React.ReactNode }) {
   return (
     <SessionProvider>
-      <StoreDataProvider>
-        <CartProvider>
-          <SearchProvider>
-            <WishlistProvider>{children}</WishlistProvider>
-          </SearchProvider>
-        </CartProvider>
-      </StoreDataProvider>
+      <CartProvider>
+        <SearchProvider>
+          <WishlistProvider>{children}</WishlistProvider>
+        </SearchProvider>
+      </CartProvider>
     </SessionProvider>
   );
 }

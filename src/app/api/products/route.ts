@@ -79,8 +79,10 @@ export async function GET(request: NextRequest) {
     const sortObj = sortMap[sort] || { createdAt: -1 };
     const skip = (page - 1) * limit;
 
+    const fullPayload = searchParams.get('full') === 'true';
     const [products, total] = await Promise.all([
       Product.find(filter)
+        .select(fullPayload ? '-__v' : '-description -careInstructions -modelInfo -__v')
         .populate('category', 'name slug')
         .sort(sortObj)
         .skip(skip)

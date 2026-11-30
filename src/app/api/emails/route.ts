@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
     await connectDB();
-    const logs = await EmailLog.find({}).sort({ createdAt: -1 }).limit(50).lean();
+    const logs = await EmailLog.find({}).select('-htmlPreview -__v').sort({ createdAt: -1 }).limit(200).lean();
     return NextResponse.json({ success: true, data: logs });
   } catch (error) {
     console.error('GET /api/emails error:', error);

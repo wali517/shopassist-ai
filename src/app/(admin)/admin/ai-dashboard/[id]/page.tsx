@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { notifyStoreSync, subscribeStoreSync } from '@/lib/sync';
+import { AdminDetailSkeleton } from '@/components/ui/Skeletons';
+import FormattedMessage from '@/components/ui/FormattedMessage';
 
 interface TranscriptMessage {
   role: 'user' | 'assistant';
@@ -124,7 +126,7 @@ function AdminAIChatFullContent() {
   };
 
   if (loading) {
-    return <div className="p-8 text-neutral-500 text-sm">Loading full conversation...</div>;
+    return <AdminDetailSkeleton />;
   }
 
   if (!session) {
@@ -306,13 +308,13 @@ function AdminAIChatFullContent() {
               return (
                 <div
                   key={idx}
-                  className={`p-4 sm:p-5 rounded-2xl text-sm whitespace-pre-line ${
+                  className={`p-4 sm:p-5 rounded-2xl text-sm ${
                     isUser
                       ? 'bg-black text-white md:ml-16'
                       : 'bg-[#f6f6f8] border border-[#e5e5e5] text-[#222222] md:mr-16'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 mb-2">
+                  <div className="flex items-center justify-between gap-2 mb-2 pb-1.5 border-b border-black/10">
                     <span
                       className={`inline-flex items-center gap-1.5 font-bold uppercase text-[11px] tracking-wider ${
                         isUser ? 'text-neutral-300' : 'text-[#555555]'
@@ -328,7 +330,7 @@ function AdminAIChatFullContent() {
                     )}
                   </div>
 
-                  <div className="leading-relaxed">{m.content}</div>
+                  <FormattedMessage content={m.content} darkBg={isUser} />
 
                   {m.actionsTaken && m.actionsTaken.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 mt-3 pt-2.5 border-t border-black/10">
@@ -374,7 +376,7 @@ function AdminAIChatFullContent() {
 
 export default function AdminAIChatFullPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-neutral-500 text-sm">Loading full conversation...</div>}>
+    <Suspense fallback={<AdminDetailSkeleton />}>
       <AdminAIChatFullContent />
     </Suspense>
   );

@@ -117,14 +117,27 @@ function StripeCardOnlyForm({
       });
 
       if (result.error) {
-        setCardError(result.error.message || 'Card payment failed.');
+        const errMsg = result.error.message || 'Card payment declined.';
+        await fetch('/api/payment/confirm', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            orderId: sessionJson.orderId,
+            paymentIntentId: sessionJson.paymentIntentId,
+            declined: true,
+            declineReason: errMsg,
+          }),
+        }).catch(() => {});
+        notifyStoreSync('orders');
+        setCardError(errMsg);
+        toast.error(errMsg);
         setProcessing(false);
         return;
       }
 
       if (result.paymentIntent?.status === 'succeeded') {
         // 3. Verify & finalize order in MongoDB + trigger confirmation email
-        await fetch('/api/payment/confirm', {
+        const confirmRes = await fetch('/api/payment/confirm', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -132,6 +145,10 @@ function StripeCardOnlyForm({
             paymentIntentId: result.paymentIntent.id,
           }),
         });
+        const confirmJson = await confirmRes.json();
+        if (!confirmRes.ok || !confirmJson.success) {
+          throw new Error(confirmJson.error || 'Could not confirm Stripe payment');
+        }
         clearCart();
         notifyStoreSync('orders');
         toast.success(`Payment successful! Order ${sessionJson.orderNumber} confirmed.`);

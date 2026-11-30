@@ -3,14 +3,20 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Send } from 'lucide-react';
 import { notifyStoreSync, subscribeStoreSync } from '@/lib/sync';
+import AdminPagination from '@/components/admin/AdminPagination';
+import { SkeletonBox } from '@/components/ui/Skeletons';
+import FormattedMessage from '@/components/ui/FormattedMessage';
 import toast from 'react-hot-toast';
 
 export default function AdminTicketsPage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [tickets, setTickets] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [selected, setSelected] = useState<any>(null);
   const [reply, setReply] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   const load = useCallback(() => {
     fetch('/api/tickets', { cache: 'no-store' })
@@ -18,7 +24,8 @@ export default function AdminTicketsPage() {
       .then((j) => {
         setTickets(j.data || []);
         setSelected((prev: unknown) => prev || j.data?.[0] || null);
-      });
+      })
+      .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
@@ -53,32 +60,67 @@ export default function AdminTicketsPage() {
     }
   };
 
+  const totalPages = Math.max(1, Math.ceil(tickets.length / Math.max(1, pageSize)));
+  const currentPage = Math.min(page, totalPages);
+  const paginatedTickets = tickets.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      <div className="lg:col-span-5 bg-white border border-[#e5e5e5] rounded-2xl overflow-hidden shadow-xs">
+      <div className="lg:col-span-5 bg-white border border-[#e5e5e5] rounded-2xl overflow-hidden shadow-xs flex flex-col">
         <div className="p-4 border-b border-[#efefef] text-black font-semibold text-sm uppercase tracking-[0.06em]">
           Support Tickets ({tickets.length})
         </div>
-        <div className="divide-y divide-[#f2f2f2] max-h-[600px] overflow-y-auto">
-          {tickets.map((t) => (
-            <button
-              key={t._id}
-              onClick={() => setSelected(t)}
-              className={`w-full text-left p-4 hover:bg-[#fafafa] transition cursor-pointer ${
-                selected?._id === t._id ? 'bg-[#f4f4f6] border-l-2 border-black' : ''
-              }`}
-            >
-              <div className="flex justify-between text-xs mb-1">
-                <span className="font-bold text-black">{t.ticketNumber}</span>
-                <span className="uppercase text-[10px] px-2 py-0.5 rounded-full bg-white border border-[#e5e5e5] text-[#444444]">
-                  {t.status}
-                </span>
-              </div>
-              <p className="text-sm font-medium text-black truncate">{t.subject}</p>
-              <p className="text-xs text-[#666666] mt-0.5">{t.guestEmail || t.user?.email}</p>
-            </button>
-          ))}
+        <div className="divide-y divide-[#f2f2f2] flex-1 max-h-[600px] overflow-y-auto">
+          {loading ? (
+            <div className="p-4 space-y-3">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="space-y-2 py-2">
+                  <div className="flex justify-between">
+                    <SkeletonBox className="h-3.5 w-24" />
+                    <SkeletonBox className="h-4 w-16 rounded-full" />
+                  </div>
+                  <SkeletonBox className="h-4 w-3/4" />
+                  <SkeletonBox className="h-3 w-40" />
+                </div>
+              ))}
+            </div>
+          ) : paginatedTickets.length === 0 ? (
+            <p className="p-6 text-xs text-neutral-500">No support tickets found.</p>
+          ) : (
+            paginatedTickets.map((t) => (
+              <button
+                key={t._id}
+                type="button"
+                onClick={() => setSelected(t)}
+                className={`w-full text-left p-4 hover:bg-[#fafafa] transition cursor-pointer ${
+                  selected?._id === t._id ? 'bg-[#f4f4f6] border-l-2 border-black' : ''
+                }`}
+              >
+                <div className="flex justify-between text-xs mb-1">
+                  <span className="font-bold text-black">{t.ticketNumber}</span>
+                  <span className="uppercase text-[10px] px-2 py-0.5 rounded-full bg-white border border-[#e5e5e5] text-[#444444]">
+                    {t.status}
+                  </span>
+                </div>
+                <p className="text-sm font-medium text-black truncate">{t.subject}</p>
+                <p className="text-xs text-[#666666] mt-0.5">{t.guestEmail || t.user?.email}</p>
+              </button>
+            ))
+          )}
         </div>
+
+        <AdminPagination
+          page={currentPage}
+          pageSize={pageSize}
+          totalItems={tickets.length}
+          itemLabel="tickets"
+          compact
+          onPageChange={setPage}
+          onPageSizeChange={(sz) => {
+            setPageSize(sz);
+            setPage(1);
+          }}
+        />
       </div>
 
       <div className="lg:col-span-7 bg-white border border-[#e5e5e5] rounded-2xl p-6 flex flex-col shadow-xs">
@@ -94,7 +136,7 @@ export default function AdminTicketsPage() {
               <select
                 value={selected.status}
                 onChange={(e) => updateTicket(e.target.value)}
-                className="bg-white border border-[#d4d4d4] text-black text-xs rounded-[10px] px-3 py-2 outline-none focus:border-black"
+                className="bg-white border border-[#e5e5e5] hover:border-black text-black text-xs rounded-[10px] px-3 py-2 outline-none transition-colors"
               >
                 {['open', 'in_progress', 'waiting_customer', 'resolved', 'closed'].map((s) => (
                   <option key={s} value={s}>
@@ -104,27 +146,39 @@ export default function AdminTicketsPage() {
               </select>
             </div>
 
-            <div className="flex-1 py-4 space-y-3 max-h-96 overflow-y-auto">
+            <div className="flex-1 py-4 space-y-3 max-h-[460px] overflow-y-auto pr-1">
               {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-              {selected.messages.map((m: any, idx: number) => (
-                <div
-                  key={idx}
-                  className={`p-3.5 rounded-xl text-xs whitespace-pre-line ${
-                    m.sender === 'admin'
-                      ? 'bg-black text-white ml-8'
-                      : 'bg-[#f6f6f8] border border-[#e5e5e5] text-[#222222] mr-8'
-                  }`}
-                >
-                  <p
-                    className={`font-bold uppercase text-[10px] mb-1 ${
-                      m.sender === 'admin' ? 'text-neutral-300' : 'text-[#666666]'
+              {selected.messages.map((m: any, idx: number) => {
+                const isAdmin = m.sender === 'admin';
+                return (
+                  <div
+                    key={idx}
+                    className={`p-4 rounded-2xl text-xs shadow-2xs ${
+                      isAdmin
+                        ? 'bg-black text-white ml-8'
+                        : 'bg-[#f6f6f8] border border-[#e5e5e5] text-[#222222] mr-8'
                     }`}
                   >
-                    {m.sender}
-                  </p>
-                  {m.content}
-                </div>
-              ))}
+                    <div className="flex items-center justify-between gap-2 mb-2 pb-1.5 border-b border-black/10">
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full font-bold uppercase text-[10px] tracking-wider ${
+                          isAdmin
+                            ? 'bg-white/15 text-neutral-100'
+                            : 'bg-white border border-[#e5e5e5] text-[#444444]'
+                        }`}
+                      >
+                        {isAdmin ? 'Admin Reply' : m.sender === 'ai' ? 'AI Summary' : 'Customer'}
+                      </span>
+                      {m.timestamp && (
+                        <span className={`text-[10px] ${isAdmin ? 'text-neutral-300' : 'text-[#777777]'}`}>
+                          {new Date(m.timestamp).toLocaleString()}
+                        </span>
+                      )}
+                    </div>
+                    <FormattedMessage content={m.content} darkBg={isAdmin} />
+                  </div>
+                );
+              })}
             </div>
 
             <form
@@ -138,7 +192,7 @@ export default function AdminTicketsPage() {
                 value={reply}
                 onChange={(e) => setReply(e.target.value)}
                 placeholder="Write reply to customer..."
-                className="flex-1 bg-white border border-[#d4d4d4] rounded-[10px] px-4 py-2.5 text-sm text-black outline-none focus:border-black"
+                className="flex-1 bg-white border border-[#e5e5e5] hover:border-black rounded-[10px] px-4 py-2.5 text-sm text-black outline-none transition-colors"
               />
               <button
                 type="submit"
@@ -148,6 +202,16 @@ export default function AdminTicketsPage() {
               </button>
             </form>
           </>
+        ) : loading ? (
+          <div className="space-y-4">
+            <SkeletonBox className="h-6 w-2/3" />
+            <SkeletonBox className="h-4 w-40" />
+            <div className="space-y-3 pt-4">
+              <SkeletonBox className="h-20 w-4/5 rounded-xl" />
+              <SkeletonBox className="h-20 w-4/5 ml-auto rounded-xl" />
+              <SkeletonBox className="h-16 w-3/4 rounded-xl" />
+            </div>
+          </div>
         ) : (
           <p className="text-neutral-500 text-sm">Select a ticket to inspect and respond.</p>
         )}

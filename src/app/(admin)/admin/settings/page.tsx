@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { Save, Mail, Lock, CreditCard, Bot, Store, LayoutTemplate } from 'lucide-react';
 import { notifyStoreSync } from '@/lib/sync';
+import AdminPagination from '@/components/admin/AdminPagination';
+import { AdminDetailSkeleton } from '@/components/ui/Skeletons';
 import toast from 'react-hot-toast';
 
 export default function AdminSettingsPage() {
@@ -15,9 +17,9 @@ export default function AdminSettingsPage() {
   const [storefront, setStorefront] = useState<any>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [emailLogs, setEmailLogs] = useState<any[]>([]);
+  const [emailPage, setEmailPage] = useState(1);
+  const [emailPageSize, setEmailPageSize] = useState(20);
   const [passwords, setPasswords] = useState({ current: '', next: '', confirm: '' });
-  const [testEmailTo, setTestEmailTo] = useState('');
-  const [testingEmail, setTestingEmail] = useState(false);
 
   const reloadAdminSettingsAndLogs = async () => {
     const [s, e] = await Promise.all([
@@ -51,32 +53,8 @@ export default function AdminSettingsPage() {
     if (j.success) {
       await reloadAdminSettingsAndLogs();
       notifyStoreSync('settings');
-      toast.success('Settings saved to MongoDB & synced with storefront!');
+      toast.success('Settings saved & synced with storefront!');
     } else toast.error(j.error || 'Failed to save');
-  };
-
-  const sendTestEmail = async () => {
-    if (!testEmailTo.trim()) {
-      toast.error('Enter a recipient email address to test');
-      return;
-    }
-    setTestingEmail(true);
-    try {
-      const res = await fetch('/api/emails', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'test', to: testEmailTo.trim() }),
-      });
-      const j = await res.json();
-      await reloadAdminSettingsAndLogs();
-      if (j.success) {
-        toast.success(`Test email delivered to ${testEmailTo.trim()}!`);
-      } else {
-        toast.error(j.error || `SMTP status: ${j.status}`);
-      }
-    } finally {
-      setTestingEmail(false);
-    }
   };
 
   const saveStorefront = async (e: React.FormEvent) => {
@@ -97,7 +75,7 @@ export default function AdminSettingsPage() {
     if (j.success) {
       setStorefront(j.data);
       notifyStoreSync('storefront');
-      toast.success('Storefront MongoDB CMS updated & synced!');
+      toast.success('Storefront CMS updated & synced!');
     } else toast.error(j.error || 'Failed to save CMS');
   };
 
@@ -117,21 +95,21 @@ export default function AdminSettingsPage() {
     });
     const j = await res.json();
     if (j.success) {
-      toast.success('Admin password updated in MongoDB!');
+      toast.success('Admin password updated!');
       setPasswords({ current: '', next: '', confirm: '' });
     } else {
       toast.error(j.error || 'Password update failed');
     }
   };
 
-  if (!settings) return <div className="p-8 text-neutral-500 text-sm">Loading settings...</div>;
+  if (!settings) return <AdminDetailSkeleton />;
 
   return (
     <div className="space-y-6 max-w-5xl">
       <div className="flex flex-wrap gap-2">
         {[
           { id: 'general', label: 'Store & Shipping', icon: Store },
-          { id: 'cms', label: 'Storefront CMS (MongoDB)', icon: LayoutTemplate },
+          { id: 'cms', label: 'Storefront CMS', icon: LayoutTemplate },
           { id: 'payments', label: 'Stripe & Payments', icon: CreditCard },
           { id: 'email', label: 'SMTP Email Config', icon: Mail },
           { id: 'ai', label: 'AI Assistant', icon: Bot },
@@ -159,11 +137,8 @@ export default function AdminSettingsPage() {
         >
           <div>
             <h2 className="text-black font-semibold text-sm uppercase tracking-wider">
-              Live MongoDB Storefront &amp; Chatbot Content
+              Storefront &amp; Chatbot Content
             </h2>
-            <p className="text-xs text-[#666666] mt-0.5">
-              Changes persist in MongoDB StoreContent and reflect immediately on the Storefront tabs.
-            </p>
           </div>
 
           <div>
@@ -229,7 +204,7 @@ export default function AdminSettingsPage() {
             type="submit"
             className="bg-black hover:bg-neutral-800 text-white px-5 py-2.5 rounded-[10px] text-xs font-semibold uppercase tracking-wider flex items-center gap-2 cursor-pointer"
           >
-            <Save className="w-4 h-4" /> Save CMS Content to MongoDB
+            <Save className="w-4 h-4" /> Save CMS Content
           </button>
         </form>
       ) : tab === 'security' ? (
@@ -275,37 +250,55 @@ export default function AdminSettingsPage() {
       ) : tab === 'emaillogs' ? (
         <div className="bg-white border border-[#e5e5e5] rounded-2xl overflow-hidden shadow-xs">
           <div className="p-4 border-b border-[#efefef] text-black font-semibold text-sm uppercase tracking-wider">
-            Triggered Order, Tracking, Cancel &amp; Return Emails
+            Triggered Order, Tracking, Cancel &amp; Return Emails ({emailLogs.length})
           </div>
-              <div className="divide-y divide-[#f2f2f2]">
-            {emailLogs.map((log) => (
-              <div key={log._id} className="p-4 text-xs flex flex-wrap justify-between gap-3">
-                <div>
-                  <p className="text-black font-semibold">{log.subject}</p>
-                  <p className="text-[#666666]">
-                    To: {log.to} · Type: {log.type} · Ref: {log.orderNumber || log.referenceNumber || '—'}
-                  </p>
-                  {log.error && <p className="text-red-600 text-[11px] mt-1">{log.error}</p>}
+          <div className="divide-y divide-[#f2f2f2]">
+            {emailLogs
+              .slice(
+                (Math.min(emailPage, Math.max(1, Math.ceil(emailLogs.length / Math.max(1, emailPageSize)))) - 1) *
+                  emailPageSize,
+                Math.min(emailPage, Math.max(1, Math.ceil(emailLogs.length / Math.max(1, emailPageSize)))) *
+                  emailPageSize
+              )
+              .map((log) => (
+                <div key={log._id} className="p-4 text-xs flex flex-wrap justify-between gap-3">
+                  <div>
+                    <p className="text-black font-semibold">{log.subject}</p>
+                    <p className="text-[#666666]">
+                      To: {log.to} · Type: {log.type} · Ref: {log.orderNumber || log.referenceNumber || '—'}
+                    </p>
+                    {log.error && <p className="text-red-600 text-[11px] mt-1">{log.error}</p>}
+                  </div>
+                  <div className="text-right">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] uppercase font-bold ${
+                        log.status === 'sent'
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : log.status === 'failed'
+                          ? 'bg-red-50 text-red-700 border border-red-200'
+                          : 'bg-[#f4f4f6] text-black border border-[#e5e5e5]'
+                      }`}
+                    >
+                      {log.status}
+                    </span>
+                    <p className="text-neutral-500 mt-1">
+                      {new Date(log.createdAt).toLocaleString()}
+                    </p>
+                  </div>
                 </div>
-                <div className="text-right">
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] uppercase font-bold ${
-                      log.status === 'sent'
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                        : log.status === 'failed'
-                        ? 'bg-red-50 text-red-700 border border-red-200'
-                        : 'bg-[#f4f4f6] text-black border border-[#e5e5e5]'
-                    }`}
-                  >
-                    {log.status}
-                  </span>
-                  <p className="text-neutral-500 mt-1">
-                    {new Date(log.createdAt).toLocaleString()}
-                  </p>
-                </div>
-              </div>
-            ))}
+              ))}
           </div>
+          <AdminPagination
+            page={Math.min(emailPage, Math.max(1, Math.ceil(emailLogs.length / Math.max(1, emailPageSize))))}
+            pageSize={emailPageSize}
+            totalItems={emailLogs.length}
+            itemLabel="emails"
+            onPageChange={setEmailPage}
+            onPageSizeChange={(sz) => {
+              setEmailPageSize(sz);
+              setEmailPage(1);
+            }}
+          />
         </div>
       ) : (
         <form
@@ -402,45 +395,36 @@ export default function AdminSettingsPage() {
 
           {tab === 'payments' && (
             <div className="space-y-4">
-              <div className="p-3 bg-[#f9f9fb] border border-[#e5e5e5] rounded-xl text-xs text-[#333333]">
-                Stripe Secret Key (.env.local):{' '}
-                <strong>{settings.stripeSecretConfigured ? 'Configured ✓' : 'Not set'}</strong>
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1">
-                  Stripe Publishable Key (pk_test_...)
-                </label>
-                <input
-                  value={settings.stripePublishableKey || ''}
-                  onChange={(e) =>
-                    setSettings({ ...settings, stripePublishableKey: e.target.value })
+              <h2 className="text-black font-semibold text-sm uppercase tracking-wider">
+                Payment Methods
+              </h2>
+              <div className="flex flex-wrap gap-3 text-xs">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSettings({ ...settings, stripeEnabled: !settings.stripeEnabled })
                   }
-                  placeholder="pk_test_..."
-                  className="w-full bg-white border border-[#d4d4d4] rounded-[10px] px-3.5 py-2.5 text-black focus:border-black outline-none"
-                />
-                <p className="text-xs text-[#666666] mt-1">
-                  Used on Checkout to mount Stripe Card Number / Expiry / CVC Elements.
-                </p>
-              </div>
-              <div className="flex gap-6 text-xs text-[#333333]">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={settings.stripeEnabled}
-                    onChange={(e) =>
-                      setSettings({ ...settings, stripeEnabled: e.target.checked })
-                    }
-                  />{' '}
-                  Enable Stripe Card Payments
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={settings.codEnabled}
-                    onChange={(e) => setSettings({ ...settings, codEnabled: e.target.checked })}
-                  />{' '}
-                  Enable Cash on Delivery
-                </label>
+                  className={`px-4 py-2.5 rounded-[10px] border font-semibold transition-colors cursor-pointer ${
+                    settings.stripeEnabled
+                      ? 'bg-black text-white border-black'
+                      : 'bg-white text-[#444444] border-[#d4d4d4] hover:border-black'
+                  }`}
+                >
+                  {settings.stripeEnabled ? '✓ Stripe Card Payments Enabled' : 'Enable Stripe Card Payments'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSettings({ ...settings, codEnabled: !settings.codEnabled })
+                  }
+                  className={`px-4 py-2.5 rounded-[10px] border font-semibold transition-colors cursor-pointer ${
+                    settings.codEnabled
+                      ? 'bg-black text-white border-black'
+                      : 'bg-white text-[#444444] border-[#d4d4d4] hover:border-black'
+                  }`}
+                >
+                  {settings.codEnabled ? '✓ Cash on Delivery Enabled' : 'Enable Cash on Delivery'}
+                </button>
               </div>
             </div>
           )}
@@ -456,7 +440,7 @@ export default function AdminSettingsPage() {
               >
                 {settings.smtpConfigured ? (
                   <span>
-                    <strong>Nodemailer SMTP Ready ✓</strong> — Live delivery active for{' '}
+                    <strong>SMTP Email Ready ✓</strong> — Live delivery active for{' '}
                     <strong>{settings.effectiveSmtpUser}</strong> across all orders, returns, tickets,
                     admin replies, welcome &amp; newsletter flows.
                   </span>
@@ -531,29 +515,6 @@ export default function AdminSettingsPage() {
                   />
                 </div>
               </div>
-
-              <div className="p-4 rounded-xl bg-[#fafafa] border border-[#e5e5e5] space-y-2.5">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-black">
-                  Verify Live Nodemailer Delivery
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    type="email"
-                    value={testEmailTo}
-                    onChange={(e) => setTestEmailTo(e.target.value)}
-                    placeholder="recipient@gmail.com"
-                    className="flex-1 min-w-[220px] bg-white border border-[#d4d4d4] rounded-[10px] px-3.5 py-2 text-xs text-black focus:border-black outline-none"
-                  />
-                  <button
-                    type="button"
-                    disabled={testingEmail}
-                    onClick={sendTestEmail}
-                    className="px-4 py-2 rounded-[10px] bg-[#222222] hover:bg-black text-white text-xs font-semibold uppercase tracking-wider cursor-pointer disabled:opacity-50"
-                  >
-                    {testingEmail ? 'Sending Test...' : 'Send Test Email'}
-                  </button>
-                </div>
-              </div>
             </div>
           )}
 
@@ -584,7 +545,7 @@ export default function AdminSettingsPage() {
             type="submit"
             className="bg-black hover:bg-neutral-800 text-white px-5 py-2.5 rounded-[10px] text-xs font-semibold uppercase tracking-wider flex items-center gap-2 cursor-pointer"
           >
-            <Save className="w-4 h-4" /> Save Settings to MongoDB
+            <Save className="w-4 h-4" /> Save Settings
           </button>
         </form>
       )}

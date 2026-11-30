@@ -503,6 +503,24 @@ const BOOTSTRAP_STORE_CONTENT = {
     { label: 'Change Address', prompt: 'Can I change my delivery address?' },
     { label: 'Under Rs. 8,000', prompt: 'Recommend Khaddar outfits under Rs. 8,000' },
   ],
+  categoryQuickLinks: [
+    { label: "WINTER '26", href: '/products?sort=newest' },
+    { label: 'CASUAL', href: '/products?category=ready-to-wear&search=shirt' },
+    { label: 'SMART CASUAL', href: '/products?category=ready-to-wear&search=khaddar' },
+    { label: 'FORMAL', href: '/products?search=velvet' },
+    { label: 'SHIRTS', href: '/products?search=shirt' },
+    { label: 'DUPATTAS | SHAWLS', href: '/products?search=shawl' },
+    { label: 'BOTTOMS', href: '/products?search=pants' },
+    { label: 'UNSTITCHED', href: '/category/unstitched' },
+    { label: 'WEST', href: '/category/west' },
+  ],
+  sizeChart: [
+    { size: 'XS', chest: '18"', shoulder: '14"', length: '36"' },
+    { size: 'S', chest: '19"', shoulder: '14.5"', length: '37"' },
+    { size: 'M', chest: '20.5"', shoulder: '15.25"', length: '38"' },
+    { size: 'L', chest: '22"', shoulder: '16"', length: '39"' },
+    { size: 'XL', chest: '23.5"', shoulder: '16.75"', length: '40"' },
+  ],
 };
 
 function buildInitialProducts(categoryDocs: Record<string, { _id: mongoose.Types.ObjectId }>) {
@@ -1191,18 +1209,32 @@ function buildInitialProducts(categoryDocs: Record<string, { _id: mongoose.Types
   ];
 }
 
+let seedDone = false;
 let seedPromise: Promise<{ seeded: boolean }> | null = null;
 
 export async function ensureSeeded(): Promise<{ seeded: boolean }> {
+  if (seedDone) {
+    return { seeded: false };
+  }
   if (!seedPromise) {
-    seedPromise = seedDatabase(false).finally(() => {
-      seedPromise = null;
-    });
+    seedPromise = seedDatabase(false)
+      .then((res) => {
+        seedDone = true;
+        return res;
+      })
+      .catch((err) => {
+        seedPromise = null;
+        throw err;
+      });
   }
   return seedPromise;
 }
 
 export async function seedDatabase(force = false): Promise<{ seeded: boolean }> {
+  if (force) {
+    seedDone = false;
+    seedPromise = null;
+  }
   await connectDB();
 
   const existingProducts = await Product.countDocuments();
@@ -1253,6 +1285,14 @@ export async function seedDatabase(force = false): Promise<{ seeded: boolean }> 
         existingContent.chatbotQuickActions.some((a) => a.label === 'Signature Scents' || a.label === 'Track an Order')
       ) {
         existingContent.chatbotQuickActions = BOOTSTRAP_STORE_CONTENT.chatbotQuickActions;
+        dirty = true;
+      }
+      if (!Array.isArray(existingContent.categoryQuickLinks) || existingContent.categoryQuickLinks.length === 0) {
+        existingContent.categoryQuickLinks = BOOTSTRAP_STORE_CONTENT.categoryQuickLinks;
+        dirty = true;
+      }
+      if (!Array.isArray(existingContent.sizeChart) || existingContent.sizeChart.length === 0) {
+        existingContent.sizeChart = BOOTSTRAP_STORE_CONTENT.sizeChart;
         dirty = true;
       }
       if (Array.isArray(existingContent.newInCards)) {

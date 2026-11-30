@@ -4,23 +4,35 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Search, Eye } from 'lucide-react';
 import { subscribeStoreSync } from '@/lib/sync';
+import AdminPagination from '@/components/admin/AdminPagination';
+import { SkeletonBox } from '@/components/ui/Skeletons';
 
 export default function AdminOrdersPage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [orders, setOrders] = useState<any[]>([]);
   const [statusFilter, setStatusFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const [activeSearch, setActiveSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [totalOrders, setTotalOrders] = useState(0);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(() => {
-    const params = new URLSearchParams({ limit: '50' });
+    const params = new URLSearchParams({
+      page: String(page),
+      limit: String(pageSize),
+    });
     if (statusFilter !== 'all') params.set('status', statusFilter);
-    if (search.trim()) params.set('search', search.trim());
+    if (activeSearch.trim()) params.set('search', activeSearch.trim());
     fetch(`/api/orders?${params.toString()}`, { cache: 'no-store' })
       .then((r) => r.json())
-      .then((j) => setOrders(j.data || []))
+      .then((j) => {
+        setOrders(j.data || []);
+        setTotalOrders(j.pagination?.total ?? (j.data || []).length);
+      })
       .finally(() => setLoading(false));
-  }, [statusFilter, search]);
+  }, [page, pageSize, statusFilter, activeSearch]);
 
   useEffect(() => {
     load();
@@ -35,7 +47,11 @@ export default function AdminOrdersPage() {
         {['all', 'pending', 'confirmed', 'processing', 'shipped', 'delivered', 'return_requested', 'cancelled'].map((st) => (
           <button
             key={st}
-            onClick={() => setStatusFilter(st)}
+            type="button"
+            onClick={() => {
+              setStatusFilter(st);
+              setPage(1);
+            }}
             className={`px-3.5 py-1.5 rounded-[10px] text-xs font-semibold uppercase tracking-wide cursor-pointer transition-colors ${
               statusFilter === st
                 ? 'bg-black text-white'
@@ -50,15 +66,21 @@ export default function AdminOrdersPage() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          load();
+          setPage(1);
+          setActiveSearch(search.trim());
         }}
         className="flex gap-2"
       >
-        <div className="flex items-center gap-2 bg-white border border-[#e5e5e5] rounded-[10px] px-3.5 py-2.5 flex-1">
+        <div className="flex items-center gap-2 bg-white border border-[#e5e5e5] hover:border-black rounded-[10px] px-3.5 py-2.5 flex-1 transition-colors">
           <Search className="w-4 h-4 text-neutral-400" />
           <input
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              const v = e.target.value;
+              setSearch(v);
+              setPage(1);
+              setActiveSearch(v.trim());
+            }}
             placeholder="Search by order #, customer name or email..."
             className="bg-transparent text-sm text-black placeholder-neutral-400 outline-none flex-1"
           />
@@ -87,9 +109,17 @@ export default function AdminOrdersPage() {
             </thead>
             <tbody className="divide-y divide-[#f2f2f2]">
               {loading ? (
-                <tr>
-                  <td colSpan={7} className="p-8 text-center text-neutral-500">Loading orders...</td>
-                </tr>
+                Array.from({ length: 6 }).map((_, rIdx) => (
+                  <tr key={rIdx}>
+                    <td className="p-4"><SkeletonBox className="h-3.5 w-24" /></td>
+                    <td className="p-4"><SkeletonBox className="h-3.5 w-28" /></td>
+                    <td className="p-4"><SkeletonBox className="h-3.5 w-20" /></td>
+                    <td className="p-4"><SkeletonBox className="h-3.5 w-24" /></td>
+                    <td className="p-4"><SkeletonBox className="h-5 w-20 rounded-full" /></td>
+                    <td className="p-4"><SkeletonBox className="h-3.5 w-16" /></td>
+                    <td className="p-4 text-right"><SkeletonBox className="h-7 w-16 ml-auto rounded-lg" /></td>
+                  </tr>
+                ))
               ) : orders.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="p-8 text-center text-neutral-500">No orders found</td>
@@ -110,7 +140,7 @@ export default function AdminOrdersPage() {
                     <td className="p-4 text-right">
                       <Link
                         href={`/admin/orders/${o._id}`}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] border border-[#e5e5e5] bg-white hover:bg-black hover:text-white text-black transition-colors"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] border border-[#e5e5e5] bg-white hover:border-black hover:bg-black hover:text-white text-black transition-colors"
                       >
                         <Eye className="w-3.5 h-3.5" /> Open
                       </Link>
@@ -121,6 +151,18 @@ export default function AdminOrdersPage() {
             </tbody>
           </table>
         </div>
+
+        <AdminPagination
+          page={page}
+          pageSize={pageSize}
+          totalItems={totalOrders}
+          itemLabel="orders"
+          onPageChange={setPage}
+          onPageSizeChange={(sz) => {
+            setPageSize(sz);
+            setPage(1);
+          }}
+        />
       </div>
     </div>
   );

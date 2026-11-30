@@ -13,7 +13,7 @@ export async function GET(
     const { id } = await params;
 
     const query = mongoose.isValidObjectId(id) ? { _id: id } : { $or: [{ slug: id }, { sku: id }] };
-    const product = await Product.findOne(query).populate('category', 'name slug').lean();
+    const product = await Product.findOne(query).select('-__v').populate('category', 'name slug').lean();
 
     if (!product) {
       return NextResponse.json({ success: false, error: 'Product not found' }, { status: 404 });

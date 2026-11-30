@@ -86,6 +86,16 @@ export interface IStoreContent extends Document {
     label: string;
     prompt: string;
   }[];
+  categoryQuickLinks: {
+    label: string;
+    href: string;
+  }[];
+  sizeChart: {
+    size: string;
+    chest: string;
+    shoulder: string;
+    length: string;
+  }[];
   updatedAt: Date;
 }
 
@@ -186,6 +196,8 @@ const StoreContentSchema = new Schema<IStoreContent>(
     ],
     chatbotGreeting: { type: String, default: '' },
     chatbotQuickActions: [{ label: String, prompt: String }],
+    categoryQuickLinks: [{ label: String, href: String }],
+    sizeChart: [{ size: String, chest: String, shoulder: String, length: String }],
   },
   { timestamps: true }
 );

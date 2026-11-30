@@ -124,19 +124,27 @@ export default function AdminSidebar({
       </nav>
 
       <div className="border-t border-[#efefef] p-3 space-y-2 shrink-0 bg-[#fafafa]">
-        {open && (
-          <a
-            href="/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center justify-between px-3 py-2 rounded-[10px] bg-white border border-[#e5e5e5] text-black hover:border-black text-xs font-medium transition-colors"
-          >
-            <span>Open Storefront</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-        )}
+        <a
+          href="/"
+          target="_blank"
+          rel="noopener noreferrer"
+          title={!open ? 'Open Storefront' : undefined}
+          className={`flex items-center px-3 py-2 rounded-[10px] bg-black text-white hover:bg-neutral-800 text-xs font-medium transition-colors ${
+            open ? 'justify-between' : 'justify-center'
+          }`}
+        >
+          {open ? (
+            <>
+              <span>Open Storefront</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </>
+          ) : (
+            <ExternalLink className="w-4 h-4" />
+          )}
+        </a>
         <button
           onClick={handleLogout}
+          title={!open ? 'Sign Out' : undefined}
           className={`w-full flex items-center gap-2 px-3 py-2 rounded-[10px] text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer ${
             !open ? 'justify-center' : ''
           }`}

@@ -14,10 +14,11 @@ import {
   Filter,
   ChevronRight,
   Clock,
-  Loader2,
   Package,
 } from 'lucide-react';
 import { subscribeStoreSync } from '@/lib/sync';
+import AdminPagination from '@/components/admin/AdminPagination';
+import { AdminAnalyticsSkeleton, SkeletonBox } from '@/components/ui/Skeletons';
 
 interface SessionMessage {
   role: 'user' | 'assistant';
@@ -59,8 +60,6 @@ interface PaginationInfo {
   totalPages: number;
   hasMore: boolean;
 }
-
-const PAGE_SIZE = 10;
 
 function formatIntentLabel(intent?: string): string {
   return (intent || 'general_inquiry')
@@ -111,9 +110,11 @@ function AdminAIDashboardContent() {
 
   const [stats, setStats] = useState<AnalyticsStats | null>(null);
   const [sessions, setSessions] = useState<SessionItem[]>([]);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [pagination, setPagination] = useState<PaginationInfo>({
     page: 1,
-    limit: PAGE_SIZE,
+    limit: 20,
     totalMatching: 0,
     totalPages: 1,
     hasMore: false,
@@ -126,12 +127,9 @@ function AdminAIDashboardContent() {
 
   const [initialLoading, setInitialLoading] = useState(true);
   const [loadingList, setLoadingList] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
 
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
   const requestSeqRef = useRef(0);
 
-  // Sync debounced typing into exact full-match query
   useEffect(() => {
     const timer = setTimeout(() => {
       setActiveQuery(searchInput.trim());
@@ -140,18 +138,14 @@ function AdminAIDashboardContent() {
   }, [searchInput]);
 
   const fetchSessionsPage = useCallback(
-    async (pageNum: number, append: boolean) => {
+    async (targetPage: number, targetSize: number) => {
       const seq = ++requestSeqRef.current;
-      if (append) {
-        setLoadingMore(true);
-      } else {
-        setLoadingList(true);
-      }
+      setLoadingList(true);
 
       try {
         const qs = new URLSearchParams({
-          page: String(pageNum),
-          limit: String(PAGE_SIZE),
+          page: String(targetPage),
+          limit: String(targetSize),
           intent: selectedIntent,
           status: statusFilter,
         });
@@ -164,18 +158,12 @@ function AdminAIDashboardContent() {
         if (j.success && j.data) {
           setStats(j.data.stats);
           setPagination(j.data.pagination);
-          const incoming: SessionItem[] = j.data.sessions || [];
-          setSessions((prev) => {
-            if (!append) return incoming;
-            const seen = new Set(prev.map((s) => s._id));
-            return [...prev, ...incoming.filter((s) => !seen.has(s._id))];
-          });
+          setSessions(j.data.sessions || []);
         }
       } finally {
         if (seq === requestSeqRef.current) {
           setInitialLoading(false);
           setLoadingList(false);
-          setLoadingMore(false);
         }
       }
     },
@@ -185,41 +173,24 @@ function AdminAIDashboardContent() {
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
-      if (active) void fetchSessionsPage(1, false);
+      if (active) void fetchSessionsPage(page, pageSize);
     });
     return () => {
       active = false;
     };
-  }, [fetchSessionsPage]);
+  }, [fetchSessionsPage, page, pageSize]);
 
   useEffect(() => {
     return subscribeStoreSync((topic) => {
       if (topic === 'all' || topic === 'ai' || topic === 'tickets' || topic === 'returns') {
-        void fetchSessionsPage(1, false);
+        void fetchSessionsPage(page, pageSize);
       }
     });
-  }, [fetchSessionsPage]);
-
-  // Infinite scroll trigger as the admin scrolls down the page
-  useEffect(() => {
-    const node = sentinelRef.current;
-    if (!node || !pagination.hasMore || loadingMore || loadingList) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting && pagination.hasMore && !loadingMore && !loadingList) {
-          void fetchSessionsPage(pagination.page + 1, true);
-        }
-      },
-      { root: null, rootMargin: '140px', threshold: 0.05 }
-    );
-
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [pagination.hasMore, pagination.page, loadingMore, loadingList, fetchSessionsPage]);
+  }, [fetchSessionsPage, page, pageSize]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setPage(1);
     setActiveQuery(searchInput.trim());
   };
 
@@ -228,10 +199,11 @@ function AdminAIDashboardContent() {
     setActiveQuery('');
     setSelectedIntent('all');
     setStatusFilter('all');
+    setPage(1);
   };
 
   if (initialLoading && !stats) {
-    return <div className="p-8 text-neutral-500 text-sm">Loading AI support conversations...</div>;
+    return <AdminAnalyticsSkeleton />;
   }
 
   const kpiCards = [
@@ -245,6 +217,7 @@ function AdminAIDashboardContent() {
       onClick: () => {
         setStatusFilter('all');
         setSelectedIntent('all');
+        setPage(1);
       },
     },
     {
@@ -254,7 +227,10 @@ function AdminAIDashboardContent() {
       icon: CheckCircle,
       color: 'text-emerald-600',
       active: statusFilter === 'resolved',
-      onClick: () => setStatusFilter((prev) => (prev === 'resolved' ? 'all' : 'resolved')),
+      onClick: () => {
+        setStatusFilter((prev) => (prev === 'resolved' ? 'all' : 'resolved'));
+        setPage(1);
+      },
     },
     {
       key: 'escalated',
@@ -263,7 +239,10 @@ function AdminAIDashboardContent() {
       icon: AlertTriangle,
       color: 'text-amber-600',
       active: statusFilter === 'escalated',
-      onClick: () => setStatusFilter((prev) => (prev === 'escalated' ? 'all' : 'escalated')),
+      onClick: () => {
+        setStatusFilter((prev) => (prev === 'escalated' ? 'all' : 'escalated'));
+        setPage(1);
+      },
     },
     {
       key: 'rate',
@@ -272,7 +251,10 @@ function AdminAIDashboardContent() {
       icon: Bot,
       color: 'text-black',
       active: false,
-      onClick: () => setStatusFilter('resolved'),
+      onClick: () => {
+        setStatusFilter('resolved');
+        setPage(1);
+      },
     },
     {
       key: 'rated',
@@ -281,7 +263,10 @@ function AdminAIDashboardContent() {
       icon: Star,
       color: 'text-amber-500',
       active: statusFilter === 'rated',
-      onClick: () => setStatusFilter((prev) => (prev === 'rated' ? 'all' : 'rated')),
+      onClick: () => {
+        setStatusFilter((prev) => (prev === 'rated' ? 'all' : 'rated'));
+        setPage(1);
+      },
     },
   ];
 
@@ -290,7 +275,7 @@ function AdminAIDashboardContent() {
 
   return (
     <div className="space-y-6">
-      {/* Clickable KPI Cards (subtle default border, dark border only on hover) */}
+      {/* Clickable KPI Cards (hover border only) */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         {kpiCards.map((c) => (
           <button
@@ -326,7 +311,10 @@ function AdminAIDashboardContent() {
               <input
                 type="text"
                 value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
+                onChange={(e) => {
+                  setSearchInput(e.target.value);
+                  setPage(1);
+                }}
                 placeholder="Search exact word or phrase (message, order #, email, session)..."
                 aria-label="Search AI chats with exact match"
                 className="w-full bg-[#f9f9fb] border border-[#e5e5e5] hover:border-black rounded-xl pl-10 pr-9 py-2.5 text-xs sm:text-sm text-black outline-none transition-colors"
@@ -338,6 +326,7 @@ function AdminAIDashboardContent() {
                   onClick={() => {
                     setSearchInput('');
                     setActiveQuery('');
+                    setPage(1);
                   }}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-black cursor-pointer"
                 >
@@ -359,7 +348,10 @@ function AdminAIDashboardContent() {
             <select
               aria-label="Filter by customer intent"
               value={selectedIntent}
-              onChange={(e) => setSelectedIntent(e.target.value)}
+              onChange={(e) => {
+                setSelectedIntent(e.target.value);
+                setPage(1);
+              }}
               className="w-full bg-[#f9f9fb] border border-[#e5e5e5] hover:border-black rounded-xl pl-10 pr-4 py-2.5 text-xs sm:text-sm font-medium text-black outline-none cursor-pointer transition-colors"
             >
               <option value="all">
@@ -407,7 +399,7 @@ function AdminAIDashboardContent() {
         )}
       </div>
 
-      {/* Scroll-Loaded Clickable Chat Sessions (Only clicked related chat opens on full page) */}
+      {/* Paginated Clickable Chat Sessions (20 default, customizable) */}
       <div className="bg-white border border-[#e5e5e5] rounded-2xl overflow-hidden shadow-xs">
         <div className="px-5 py-4 border-b border-[#efefef] flex items-center justify-between flex-wrap gap-2">
           <div>
@@ -419,13 +411,28 @@ function AdminAIDashboardContent() {
             </p>
           </div>
           <span className="text-xs font-medium text-[#555555]">
-            Showing {sessions.length} of {pagination.totalMatching}
+            {loadingList ? 'Refreshing...' : `${pagination.totalMatching} matching`}
           </span>
         </div>
 
         {loadingList && sessions.length === 0 ? (
-          <div className="p-10 text-center text-sm text-neutral-500 flex items-center justify-center gap-2">
-            <Loader2 className="w-4 h-4 animate-spin" /> Loading matching conversations...
+          <div className="p-4 space-y-2.5">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div
+                key={i}
+                className="rounded-xl border border-[#ececec] bg-white p-4 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <SkeletonBox className="h-5 w-24 rounded-full" />
+                    <SkeletonBox className="h-5 w-16 rounded-full" />
+                  </div>
+                  <SkeletonBox className="h-4 w-28" />
+                </div>
+                <SkeletonBox className="h-4 w-3/4" />
+                <SkeletonBox className="h-3 w-48" />
+              </div>
+            ))}
           </div>
         ) : sessions.length === 0 ? (
           <div className="p-12 text-center space-y-2">
@@ -479,12 +486,13 @@ function AdminAIDashboardContent() {
                         )}
                       </span>
                       <span
-                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide border ${s.escalated
-                          ? 'bg-amber-50 text-amber-800 border-amber-200'
-                          : s.resolved
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide border ${
+                          s.escalated
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : s.resolved
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                             : 'bg-[#f4f4f6] text-[#444444] border-[#e5e5e5]'
-                          }`}
+                        }`}
                       >
                         {s.escalated ? 'Escalated' : s.resolved ? 'Resolved' : 'Active'}
                       </span>
@@ -518,7 +526,7 @@ function AdminAIDashboardContent() {
                   </div>
 
                   <p className="text-xs font-medium text-black mb-1 line-clamp-1">
-                    {previewText}
+                    {previewText.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1')}
                   </p>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#666666]">
                     <span>Customer: {customerLabel}</span>
@@ -530,28 +538,17 @@ function AdminAIDashboardContent() {
           </div>
         )}
 
-        {/* Load-on-Scroll Sentinel & Manual Fallback */}
-        <div ref={sentinelRef} className="p-4 border-t border-[#f2f2f2] bg-[#fafafa] text-center">
-          {loadingMore ? (
-            <span className="inline-flex items-center gap-2 text-xs text-neutral-600">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading more conversations...
-            </span>
-          ) : pagination.hasMore ? (
-            <button
-              type="button"
-              onClick={() => void fetchSessionsPage(pagination.page + 1, true)}
-              className="px-4 py-2 bg-white border border-[#e5e5e5] hover:border-black rounded-xl text-xs font-semibold text-black cursor-pointer transition-colors"
-            >
-              Scroll down or click to load more ({pagination.totalMatching - sessions.length} remaining)
-            </button>
-          ) : (
-            sessions.length > 0 && (
-              <span className="text-[11px] text-[#666666]">
-                All {pagination.totalMatching} matching conversations loaded
-              </span>
-            )
-          )}
-        </div>
+        <AdminPagination
+          page={page}
+          pageSize={pageSize}
+          totalItems={pagination.totalMatching}
+          itemLabel="conversations"
+          onPageChange={setPage}
+          onPageSizeChange={(sz) => {
+            setPageSize(sz);
+            setPage(1);
+          }}
+        />
       </div>
     </div>
   );
@@ -559,7 +556,7 @@ function AdminAIDashboardContent() {
 
 export default function AdminAIDashboardPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-neutral-500 text-sm">Loading AI analytics...</div>}>
+    <Suspense fallback={<AdminAnalyticsSkeleton />}>
       <AdminAIDashboardContent />
     </Suspense>
   );

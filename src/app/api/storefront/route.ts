@@ -10,7 +10,7 @@ export async function GET() {
   try {
     await connectDB();
     await ensureSeeded();
-    const content = await StoreContent.findOne({ key: 'global' }).lean();
+    const content = await StoreContent.findOne({ key: 'global' }).select('-__v').lean();
     return NextResponse.json({ success: true, data: content || null });
   } catch (error) {
     console.error('GET /api/storefront error:', error);
@@ -48,6 +48,8 @@ export async function PUT(request: NextRequest) {
       'policies',
       'chatbotGreeting',
       'chatbotQuickActions',
+      'categoryQuickLinks',
+      'sizeChart',
     ];
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

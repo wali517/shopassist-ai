@@ -304,8 +304,15 @@ export default function ChatBot() {
                         </span>
                       </div>
                       <p className="text-gray-600">
-                        Order Date: <strong className="text-black">{m.orderData.orderDate}</strong>
+                        Order Date: <strong className="text-black">{m.orderData.orderDate}</strong> · Payment:{' '}
+                        <strong className="text-black uppercase">{m.orderData.paymentStatus}</strong>
                       </p>
+                      {m.orderData.refundReference && (
+                        <p className="text-emerald-700">
+                          Refund Ref: <strong>{m.orderData.refundReference}</strong> (Rs.{' '}
+                          {(m.orderData.refundAmount || m.orderData.total).toLocaleString()})
+                        </p>
+                      )}
                       {m.orderData.items?.length > 0 && (
                         <div className="text-gray-600 border-t border-gray-100 pt-1.5 space-y-0.5">
                           {m.orderData.items.map((it, idx) => (

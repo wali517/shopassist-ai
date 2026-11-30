@@ -5,6 +5,9 @@ import Link from 'next/link';
 import { Plus, Search, Edit, Trash2, Eye, Package } from 'lucide-react';
 import { notifyStoreSync, subscribeStoreSync } from '@/lib/sync';
 import SafeImage from '@/components/ui/SafeImage';
+import ConfirmModal from '@/components/ui/ConfirmModal';
+import AdminPagination from '@/components/admin/AdminPagination';
+import { SkeletonBox } from '@/components/ui/Skeletons';
 import toast from 'react-hot-toast';
 
 interface AdminProduct {
@@ -24,10 +27,14 @@ export default function AdminProductsPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/products?includeInactive=true&limit=100', { cache: 'no-store' });
+      const res = await fetch('/api/products?includeInactive=true&limit=500', { cache: 'no-store' });
       const json = await res.json();
       setProducts(json.data || []);
     } catch {
@@ -59,16 +66,26 @@ export default function AdminProductsPage() {
     });
   }, [products, search, statusFilter]);
 
-  const handleDelete = async (id: string, name: string) => {
-    if (!confirm(`Delete "${name}" permanently from MongoDB?`)) return;
-    const res = await fetch(`/api/products/${id}`, { method: 'DELETE' });
-    const json = await res.json();
-    if (json.success) {
-      notifyStoreSync('products');
-      toast.success('Product deleted & synced');
-      setProducts((prev) => prev.filter((p) => p._id !== id));
-    } else {
-      toast.error(json.error || 'Failed to delete');
+  const totalPages = Math.max(1, Math.ceil(filtered.length / Math.max(1, pageSize)));
+  const currentPage = Math.min(page, totalPages);
+  const paginatedProducts = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/products/${deleteTarget.id}`, { method: 'DELETE' });
+      const json = await res.json();
+      if (json.success) {
+        notifyStoreSync('products');
+        toast.success('Product deleted & synced');
+        setProducts((prev) => prev.filter((p) => p._id !== deleteTarget.id));
+        setDeleteTarget(null);
+      } else {
+        toast.error(json.error || 'Failed to delete');
+      }
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -88,13 +105,24 @@ export default function AdminProductsPage() {
 
   return (
     <div className="space-y-6">
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete Product?"
+        message={`Are you sure you want to permanently remove "${deleteTarget?.name || ''}" from the catalog?`}
+        confirmLabel="Delete Product"
+        variant="danger"
+        loading={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void confirmDelete()}
+      />
+
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-semibold text-black uppercase tracking-[0.06em]">
             Products Catalog ({filtered.length})
           </h2>
           <p className="text-xs text-[#666666]">
-            Live MongoDB inventory synced directly with storefront.
+            Live store inventory synced directly with storefront.
           </p>
         </div>
         <Link
@@ -106,20 +134,26 @@ export default function AdminProductsPage() {
       </div>
 
       <div className="flex flex-col sm:flex-row gap-3">
-        <div className="flex items-center gap-2 bg-white border border-[#e5e5e5] rounded-[10px] px-3.5 py-2.5 flex-1">
+        <div className="flex items-center gap-2 bg-white border border-[#e5e5e5] hover:border-black rounded-[10px] px-3.5 py-2.5 flex-1 transition-colors">
           <Search className="w-4 h-4 text-neutral-400" />
           <input
             type="text"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             placeholder="Search by product name or SKU..."
             className="bg-transparent text-sm text-black placeholder-neutral-400 outline-none flex-1"
           />
         </div>
         <select
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="bg-white border border-[#e5e5e5] text-black text-sm rounded-[10px] px-4 py-2.5 outline-none"
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(1);
+          }}
+          className="bg-white border border-[#e5e5e5] hover:border-black text-black text-sm rounded-[10px] px-4 py-2.5 outline-none transition-colors cursor-pointer"
         >
           <option value="All">All Status</option>
           <option value="active">Active</option>
@@ -142,11 +176,24 @@ export default function AdminProductsPage() {
             </thead>
             <tbody className="divide-y divide-[#f2f2f2]">
               {loading ? (
-                <tr>
-                  <td colSpan={6} className="p-8 text-center text-neutral-500">
-                    Loading products from MongoDB...
-                  </td>
-                </tr>
+                Array.from({ length: 6 }).map((_, rIdx) => (
+                  <tr key={rIdx}>
+                    <td className="p-4">
+                      <div className="flex items-center gap-3">
+                        <SkeletonBox className="w-10 h-12 rounded shrink-0" />
+                        <div className="space-y-1.5">
+                          <SkeletonBox className="h-3.5 w-36" />
+                          <SkeletonBox className="h-3 w-20" />
+                        </div>
+                      </div>
+                    </td>
+                    <td className="p-4"><SkeletonBox className="h-3.5 w-24" /></td>
+                    <td className="p-4"><SkeletonBox className="h-3.5 w-16" /></td>
+                    <td className="p-4"><SkeletonBox className="h-3.5 w-12" /></td>
+                    <td className="p-4"><SkeletonBox className="h-5 w-16 rounded-full" /></td>
+                    <td className="p-4 text-right"><SkeletonBox className="h-7 w-24 ml-auto rounded-lg" /></td>
+                  </tr>
+                ))
               ) : filtered.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="p-12 text-center text-neutral-500">
@@ -154,7 +201,7 @@ export default function AdminProductsPage() {
                   </td>
                 </tr>
               ) : (
-                filtered.map((p) => (
+                paginatedProducts.map((p) => (
                   <tr key={p._id} className="hover:bg-[#fafafa]">
                     <td className="p-4">
                       <div className="flex items-center gap-3">
@@ -188,10 +235,11 @@ export default function AdminProductsPage() {
                       <button
                         type="button"
                         onClick={() => toggleActive(p)}
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${p.isActive
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
-                          }`}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
+                          p.isActive
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
+                        }`}
                       >
                         {p.isActive ? 'Active' : 'Inactive'}
                       </button>
@@ -215,7 +263,8 @@ export default function AdminProductsPage() {
                           <Edit className="w-4 h-4" />
                         </Link>
                         <button
-                          onClick={() => handleDelete(p._id, p.name)}
+                          type="button"
+                          onClick={() => setDeleteTarget({ id: p._id, name: p.name })}
                           className="p-1.5 text-neutral-400 hover:text-red-600 rounded-lg hover:bg-red-50 cursor-pointer"
                           title="Delete"
                         >
@@ -229,6 +278,18 @@ export default function AdminProductsPage() {
             </tbody>
           </table>
         </div>
+
+        <AdminPagination
+          page={currentPage}
+          pageSize={pageSize}
+          totalItems={filtered.length}
+          itemLabel="products"
+          onPageChange={setPage}
+          onPageSizeChange={(sz) => {
+            setPageSize(sz);
+            setPage(1);
+          }}
+        />
       </div>
     </div>
   );

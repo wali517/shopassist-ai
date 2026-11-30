@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import { Toaster } from 'react-hot-toast';
+import CustomToaster from '@/components/ui/CustomToaster';
 import Providers from '@/components/providers/Providers';
 import './globals.css';
 
@@ -150,20 +150,7 @@ export default function RootLayout({
         />
         <Providers>
           {children}
-          <Toaster
-            position="top-right"
-            toastOptions={{
-              duration: 3200,
-              style: {
-                background: '#222222',
-                color: '#FFFFFF',
-                borderRadius: '10px',
-                fontSize: '13px',
-                fontFamily: 'var(--font-montserrat)',
-                padding: '12px 16px',
-              },
-            }}
-          />
+          <CustomToaster />
         </Providers>
       </body>
     </html>

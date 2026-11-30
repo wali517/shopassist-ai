@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import Order from '@/lib/models/Order';
 import { sendOrderTrackingEmail } from '@/lib/email';
+import { cancelAndRefundOrder } from '@/lib/orderLifecycle';
 
 export async function GET(request: NextRequest) {
   try {
@@ -81,27 +82,21 @@ export async function PATCH(request: NextRequest) {
           { status: 400 }
         );
       }
-      order.status = 'cancelled';
-      order.cancelledAt = new Date();
-      order.cancellationReason = reason || 'Cancelled by customer via Order Tracking';
-      order.statusHistory.push({
-        status: 'cancelled',
-        timestamp: new Date(),
-        note: order.cancellationReason,
-      });
-      await order.save();
 
-      const targetEmail = order.guestEmail || order.shippingAddress.email;
-      if (targetEmail) {
-        await sendOrderTrackingEmail({
-          orderNumber: order.orderNumber,
-          email: targetEmail,
-          customerName: order.shippingAddress.name,
-          status: 'cancelled',
-          note: order.cancellationReason,
-        });
-      }
-      return NextResponse.json({ success: true, data: order });
+      const cancelRes = await cancelAndRefundOrder({
+        order,
+        actor: 'customer',
+        reason: reason || 'Cancelled by customer via Order Tracking',
+        sendEmail: true,
+      });
+
+      return NextResponse.json({
+        success: true,
+        refunded: cancelRes.refunded,
+        refundReference: cancelRes.refundReference,
+        data: cancelRes.order,
+        emailStatus: cancelRes.emailStatus,
+      });
     }
 
     return NextResponse.json({ success: false, error: 'Unsupported action' }, { status: 400 });

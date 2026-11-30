@@ -8,6 +8,7 @@ import { auth } from '@/lib/auth';
 import { getAdminFromRequest } from '@/lib/adminAuth';
 import { sendReturnEmail } from '@/lib/email';
 import { ensureSeeded } from '@/lib/seed';
+import { refundOrderPayment } from '@/lib/orderLifecycle';
 
 export async function GET(request: NextRequest) {
   try {
@@ -27,6 +28,7 @@ export async function GET(request: NextRequest) {
     }
 
     const returns = await Return.find(filter)
+      .select('-__v')
       .populate('order', 'orderNumber total status')
       .populate('user', 'name email')
       .sort({ createdAt: -1 })
@@ -88,9 +90,40 @@ export async function POST(request: NextRequest) {
       0
     );
 
+    const isLiveStripeOrder =
+      order.paymentMethod === 'stripe' &&
+      order.paymentStatus === 'paid' &&
+      Boolean(order.stripePaymentIntentId?.startsWith('pi_'));
+
     const returnNumber = `RET-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
-    const refundReference = `MOCK-REF-${Date.now().toString().slice(-6)}`;
+    let refundReference = `REF-${Date.now().toString().slice(-6)}`;
+    let returnStatus: 'pending' | 'refunded' = 'pending';
+    let refundStatus: 'initiated' | 'completed' = 'initiated';
     const email = customerEmail || order.guestEmail || order.shippingAddress.email || session?.user?.email || '';
+
+    if (isLiveStripeOrder) {
+      const stripeRes = await refundOrderPayment({
+        order,
+        actor: 'customer',
+        amountPKR: refundAmount,
+        note: `Return ${returnNumber} submitted — automatic Stripe refund processed`,
+      });
+      if (stripeRes.refunded && stripeRes.refundReference) {
+        refundReference = stripeRes.refundReference;
+        returnStatus = 'refunded';
+        refundStatus = 'completed';
+      }
+    } else {
+      order.status = 'return_requested';
+      order.refundReference = refundReference;
+      order.refundAmount = refundAmount;
+      order.statusHistory.push({
+        status: 'return_requested',
+        timestamp: new Date(),
+        note: `Return ${returnNumber} submitted (Refund workflow ${refundReference})`,
+      });
+      await order.save();
+    }
 
     const ret = await Return.create({
       returnNumber,
@@ -102,23 +135,22 @@ export async function POST(request: NextRequest) {
       items: returnItems,
       reason,
       description,
-      status: 'pending',
+      status: returnStatus,
       refundAmount,
-      refundStatus: 'initiated',
+      refundStatus,
       refundReference,
       refundMethod: order.paymentMethod || 'stripe',
       initiatedByAI: false,
-      statusHistory: [{ status: 'pending', timestamp: new Date(), note: 'Return request submitted' }],
+      statusHistory: [
+        {
+          status: returnStatus,
+          timestamp: new Date(),
+          note: isLiveStripeOrder
+            ? `Return request submitted & Stripe refund processed (${refundReference})`
+            : 'Return request submitted',
+        },
+      ],
     });
-
-    order.status = 'return_requested';
-    order.refundReference = refundReference;
-    order.statusHistory.push({
-      status: 'return_requested',
-      timestamp: new Date(),
-      note: `Return ${returnNumber} submitted (Mock refund workflow ${refundReference})`,
-    });
-    await order.save();
 
     await Ticket.create({
       ticketNumber: `TKT-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
@@ -148,7 +180,7 @@ export async function POST(request: NextRequest) {
         returnNumber,
         refundReference,
         refundAmount,
-        status: 'pending',
+        status: returnStatus,
       });
     }
 

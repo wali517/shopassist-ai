@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, X, RefreshCw } from 'lucide-react';
 import { notifyStoreSync, subscribeStoreSync } from '@/lib/sync';
+import AdminPagination from '@/components/admin/AdminPagination';
+import { SkeletonBox } from '@/components/ui/Skeletons';
 import toast from 'react-hot-toast';
 
 export default function AdminReturnsPage() {
@@ -10,6 +12,8 @@ export default function AdminReturnsPage() {
   const [returns, setReturns] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [notesById, setNotesById] = useState<Record<string, string>>({});
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   const load = useCallback(() => {
     fetch('/api/returns', { cache: 'no-store' })
@@ -36,6 +40,8 @@ export default function AdminReturnsPage() {
     if (j.success) {
       setNotesById((prev) => ({ ...prev, [id]: '' }));
       notifyStoreSync('returns');
+      notifyStoreSync('orders');
+      notifyStoreSync('ai');
       if (j.emailStatus?.status === 'sent') {
         toast.success(`Return ${status} & emailed to customer!`);
       } else if (j.emailStatus?.status === 'failed') {
@@ -46,6 +52,10 @@ export default function AdminReturnsPage() {
       load();
     }
   };
+
+  const totalPages = Math.max(1, Math.ceil(returns.length / Math.max(1, pageSize)));
+  const currentPage = Math.min(page, totalPages);
+  const paginatedReturns = returns.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   return (
     <div className="bg-white border border-[#e5e5e5] rounded-2xl overflow-hidden shadow-xs">
@@ -69,13 +79,19 @@ export default function AdminReturnsPage() {
           </thead>
           <tbody className="divide-y divide-[#f2f2f2]">
             {loading ? (
-              <tr>
-                <td colSpan={7} className="p-8 text-center text-neutral-500">
-                  Loading returns...
-                </td>
-              </tr>
+              Array.from({ length: 6 }).map((_, rIdx) => (
+                <tr key={rIdx}>
+                  <td className="p-4"><SkeletonBox className="h-3.5 w-24" /></td>
+                  <td className="p-4"><SkeletonBox className="h-3.5 w-24" /></td>
+                  <td className="p-4"><SkeletonBox className="h-3.5 w-32" /></td>
+                  <td className="p-4"><SkeletonBox className="h-3.5 w-36" /></td>
+                  <td className="p-4"><SkeletonBox className="h-3.5 w-24" /></td>
+                  <td className="p-4"><SkeletonBox className="h-5 w-20 rounded-full" /></td>
+                  <td className="p-4 text-right"><SkeletonBox className="h-8 w-44 ml-auto rounded-lg" /></td>
+                </tr>
+              ))
             ) : (
-              returns.map((r) => (
+              paginatedReturns.map((r) => (
                 <tr key={r._id} className="hover:bg-[#fafafa]">
                   <td className="p-4 font-bold text-black">{r.returnNumber}</td>
                   <td className="p-4 text-[#222222]">{r.orderNumber}</td>
@@ -97,30 +113,33 @@ export default function AdminReturnsPage() {
                           setNotesById((prev) => ({ ...prev, [r._id]: e.target.value }))
                         }
                         placeholder="Optional reply note for email..."
-                        className="w-44 bg-white border border-[#d4d4d4] rounded-md px-2.5 py-1 text-[11px] text-black focus:border-black outline-none"
+                        className="w-44 bg-white border border-[#e5e5e5] hover:border-black rounded-md px-2.5 py-1 text-[11px] text-black outline-none transition-colors"
                       />
                       <div className="flex justify-end gap-1.5">
-                      <button
-                        onClick={() => updateReturn(r._id, 'approved', 'initiated')}
-                        className="p-1.5 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 cursor-pointer"
-                        title="Approve"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => updateReturn(r._id, 'refunded', 'completed')}
-                        className="p-1.5 rounded bg-[#f4f4f6] text-black hover:bg-black hover:text-white border border-[#e5e5e5] cursor-pointer"
-                        title="Complete Refund"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => updateReturn(r._id, 'rejected', 'failed')}
-                        className="p-1.5 rounded bg-red-50 text-red-600 hover:bg-red-100 border border-red-200 cursor-pointer"
-                        title="Reject"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => updateReturn(r._id, 'approved', 'initiated')}
+                          className="p-1.5 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 cursor-pointer"
+                          title="Approve"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateReturn(r._id, 'refunded', 'completed')}
+                          className="p-1.5 rounded bg-[#f4f4f6] text-black hover:bg-black hover:text-white border border-[#e5e5e5] cursor-pointer"
+                          title="Complete Refund"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateReturn(r._id, 'rejected', 'failed')}
+                          className="p-1.5 rounded bg-red-50 text-red-600 hover:bg-red-100 border border-red-200 cursor-pointer"
+                          title="Reject"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   </td>
@@ -130,6 +149,18 @@ export default function AdminReturnsPage() {
           </tbody>
         </table>
       </div>
+
+      <AdminPagination
+        page={currentPage}
+        pageSize={pageSize}
+        totalItems={returns.length}
+        itemLabel="returns"
+        onPageChange={setPage}
+        onPageSizeChange={(sz) => {
+          setPageSize(sz);
+          setPage(1);
+        }}
+      />
     </div>
   );
 }

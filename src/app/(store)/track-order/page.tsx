@@ -4,8 +4,10 @@ import React, { useEffect, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Search, Package, Truck, MapPin, XCircle, RotateCcw } from 'lucide-react';
-import { notifyStoreSync } from '@/lib/sync';
+import { notifyStoreSync, subscribeStoreSync } from '@/lib/sync';
 import Breadcrumb from '@/components/store/Breadcrumb';
+import ConfirmModal from '@/components/ui/ConfirmModal';
+import { SkeletonBox } from '@/components/ui/Skeletons';
 import toast from 'react-hot-toast';
 
 interface TrackedOrder {
@@ -14,6 +16,8 @@ interface TrackedOrder {
   status: string;
   paymentStatus: string;
   paymentMethod: string;
+  refundReference?: string;
+  refundAmount?: number;
   trackingNumber?: string;
   trackingCarrier?: string;
   estimatedDelivery?: string;
@@ -35,6 +39,8 @@ function TrackOrderContent() {
   const [editingAddress, setEditingAddress] = useState(false);
   const [newStreet, setNewStreet] = useState('');
   const [newCity, setNewCity] = useState('');
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
   const lookup = async (num: string) => {
     if (!num.trim()) return;
@@ -59,18 +65,34 @@ function TrackOrderContent() {
 
   useEffect(() => {
     const initial = searchParams.get('order');
-    if (!initial) return;
-    fetch(`/api/orders/track?order=${encodeURIComponent(initial.trim())}`, { cache: 'no-store' })
-      .then((r) => r.json())
-      .then((json) => {
-        if (json.success) {
-          setOrder(json.data);
-          setNewStreet(json.data.shippingAddress.street);
-          setNewCity(json.data.shippingAddress.city);
-        }
-      })
-      .catch(() => {});
+    if (initial) {
+      fetch(`/api/orders/track?order=${encodeURIComponent(initial.trim())}`, { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((json) => {
+          if (json.success) {
+            setOrder(json.data);
+            setNewStreet(json.data.shippingAddress.street);
+            setNewCity(json.data.shippingAddress.city);
+          }
+        })
+        .catch(() => {});
+    }
   }, [searchParams]);
+
+  const activeTrackedNumber = order?.orderNumber;
+  useEffect(() => {
+    if (!activeTrackedNumber) return;
+    return subscribeStoreSync((topic) => {
+      if (topic === 'all' || topic === 'orders' || topic === 'returns') {
+        fetch(`/api/orders/track?order=${encodeURIComponent(activeTrackedNumber)}`, { cache: 'no-store' })
+          .then((r) => r.json())
+          .then((json) => {
+            if (json.success) setOrder(json.data);
+          })
+          .catch(() => {});
+      }
+    });
+  }, [activeTrackedNumber]);
 
   const handleUpdateAddress = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,6 +111,7 @@ function TrackOrderContent() {
       setOrder(json.data);
       setEditingAddress(false);
       notifyStoreSync('orders');
+      notifyStoreSync('ai');
       toast.success('Delivery address updated!');
     } else {
       toast.error(json.error || 'Cannot update address');
@@ -97,18 +120,30 @@ function TrackOrderContent() {
 
   const handleCancelOrder = async () => {
     if (!order) return;
-    const res = await fetch('/api/orders/track', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderNumber: order.orderNumber, action: 'cancel' }),
-    });
-    const json = await res.json();
-    if (json.success) {
-      setOrder(json.data);
-      notifyStoreSync('orders');
-      toast.success('Order cancelled and cancellation email dispatched!');
-    } else {
-      toast.error(json.error || 'Unable to cancel order');
+    setCancelling(true);
+    try {
+      const res = await fetch('/api/orders/track', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderNumber: order.orderNumber, action: 'cancel' }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        setOrder(json.data);
+        setCancelModalOpen(false);
+        notifyStoreSync('orders');
+        notifyStoreSync('returns');
+        notifyStoreSync('ai');
+        toast.success(
+          json.refunded
+            ? `Order cancelled & automatic Stripe refund issued (${json.refundReference})`
+            : 'Order cancelled and cancellation email dispatched!'
+        );
+      } else {
+        toast.error(json.error || 'Unable to cancel order');
+      }
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -116,6 +151,20 @@ function TrackOrderContent() {
 
   return (
     <div className="max-w-[1000px] mx-auto px-4 md:px-8 pb-20">
+      <ConfirmModal
+        open={cancelModalOpen}
+        title="Cancel Order?"
+        message={
+          order?.paymentMethod === 'stripe' && order?.paymentStatus === 'paid'
+            ? `Cancel order ${order.orderNumber}? Your Stripe payment of Rs. ${order.total.toLocaleString()} will be refunded automatically.`
+            : `Are you sure you want to cancel order ${order?.orderNumber || ''}?`
+        }
+        confirmLabel="Cancel Order"
+        variant="danger"
+        loading={cancelling}
+        onCancel={() => setCancelModalOpen(false)}
+        onConfirm={() => void handleCancelOrder()}
+      />
       <Breadcrumb items={[{ label: 'Track Order' }]} />
 
       <div className="py-8 text-center">
@@ -147,14 +196,38 @@ function TrackOrderContent() {
         </form>
       </div>
 
+      {loading && !order && (
+        <div className="border border-[#e5e5e5] rounded-2xl p-6 md:p-8 bg-white space-y-6">
+          <div className="flex justify-between gap-4 pb-4 border-b border-gray-100">
+            <div className="space-y-2">
+              <SkeletonBox className="h-6 w-36" />
+              <SkeletonBox className="h-4 w-72" />
+            </div>
+            <SkeletonBox className="h-7 w-24 rounded-full" />
+          </div>
+          <SkeletonBox className="h-12 w-full rounded-xl" />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <SkeletonBox className="h-40 w-full rounded-xl" />
+            <SkeletonBox className="h-40 w-full rounded-xl" />
+          </div>
+        </div>
+      )}
+
       {order && (
         <div className="border border-[#e5e5e5] rounded-2xl p-6 md:p-8 bg-white space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-gray-100">
             <div>
               <h2 className="text-lg font-bold text-black">{order.orderNumber}</h2>
               <p className="text-xs text-gray-500">
-                Order Date: {new Date(order.createdAt).toDateString()} · Carrier: {order.trackingCarrier || 'TCS Express'} · Tracking: <strong>{order.trackingNumber || 'Pending'}</strong>
+                Order Date: {new Date(order.createdAt).toDateString()} · Payment:{' '}
+                <strong className="uppercase">{order.paymentMethod} ({order.paymentStatus})</strong> · Carrier:{' '}
+                {order.trackingCarrier || 'TCS Express'} · Tracking: <strong>{order.trackingNumber || 'Pending'}</strong>
               </p>
+              {order.refundReference && (
+                <p className="text-xs text-emerald-700 font-semibold mt-0.5">
+                  Stripe Refund Ref: {order.refundReference} (Rs. {(order.refundAmount || order.total).toLocaleString()})
+                </p>
+              )}
             </div>
             <span className="px-3.5 py-1 rounded-full bg-black text-white text-xs font-bold uppercase">
               {order.status.replace('_', ' ')}
@@ -191,8 +264,9 @@ function TrackOrderContent() {
                   <MapPin size={14} /> Change Delivery Address
                 </button>
                 <button
-                  onClick={handleCancelOrder}
-                  className="px-4 py-2 rounded-[8px] border border-red-600 text-red-600 text-xs font-semibold uppercase tracking-wider flex items-center gap-1.5 hover:bg-red-50"
+                  type="button"
+                  onClick={() => setCancelModalOpen(true)}
+                  className="px-4 py-2 rounded-[8px] border border-red-600 text-red-600 text-xs font-semibold uppercase tracking-wider flex items-center gap-1.5 hover:bg-red-50 cursor-pointer"
                 >
                   <XCircle size={14} /> Cancel Order
                 </button>
@@ -329,7 +403,15 @@ function TrackOrderContent() {
 
 export default function TrackOrderPage() {
   return (
-    <Suspense fallback={<div className="p-16 text-center text-sm">Loading tracking...</div>}>
+    <Suspense
+      fallback={
+        <div className="max-w-[1000px] mx-auto px-4 md:px-8 py-12 space-y-6">
+          <SkeletonBox className="h-8 w-56 mx-auto" />
+          <SkeletonBox className="h-11 max-w-lg mx-auto rounded-[10px]" />
+          <SkeletonBox className="h-64 w-full rounded-2xl" />
+        </div>
+      }
+    >
       <TrackOrderContent />
     </Suspense>
   );

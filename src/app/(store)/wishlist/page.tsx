@@ -7,6 +7,7 @@ import { useWishlist } from '@/components/providers/Providers';
 import Breadcrumb from '@/components/store/Breadcrumb';
 import ProductGrid from '@/components/store/ProductGrid';
 import type { StoreProductCardData } from '@/components/store/ProductCard';
+import { ProductGridSkeleton } from '@/components/ui/Skeletons';
 
 export default function WishlistPage() {
   const { wishlist } = useWishlist();
@@ -29,7 +30,7 @@ export default function WishlistPage() {
       <h1 className="sapphire-section-heading text-2xl my-6">Saved Wishlist ({products.length})</h1>
 
       {loading ? (
-        <p className="text-sm text-gray-500">Loading saved items...</p>
+        <ProductGridSkeleton count={4} />
       ) : products.length === 0 ? (
         <div className="py-16 text-center border border-[#e5e5e5] rounded-xl bg-[#fafafa]">
           <Heart size={40} className="mx-auto text-gray-300 mb-3" />

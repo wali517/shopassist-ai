@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Save, Mail, XCircle, ExternalLink } from 'lucide-react';
-import { notifyStoreSync } from '@/lib/sync';
+import { notifyStoreSync, subscribeStoreSync } from '@/lib/sync';
+import ConfirmModal from '@/components/ui/ConfirmModal';
+import { AdminDetailSkeleton } from '@/components/ui/Skeletons';
 import toast from 'react-hot-toast';
 
 export default function AdminOrderDetailPage() {
@@ -17,8 +19,10 @@ export default function AdminOrderDetailPage() {
   const [trackingCarrier, setTrackingCarrier] = useState('TCS Express');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
-  useEffect(() => {
+  const loadOrder = () => {
     fetch(`/api/orders/${params.id}`, { cache: 'no-store' })
       .then((r) => r.json())
       .then((j) => {
@@ -30,6 +34,14 @@ export default function AdminOrderDetailPage() {
           setTrackingCarrier(j.data.trackingCarrier || 'TCS Express');
         }
       });
+  };
+
+  useEffect(() => {
+    loadOrder();
+    return subscribeStoreSync((topic) => {
+      if (topic === 'all' || topic === 'orders' || topic === 'returns') loadOrder();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.id]);
 
   const handleUpdate = async (e: React.FormEvent) => {
@@ -51,9 +63,15 @@ export default function AdminOrderDetailPage() {
       const j = await res.json();
       if (j.success) {
         setOrder(j.data);
+        setStatus(j.data.status);
+        setPaymentStatus(j.data.paymentStatus);
         setNote('');
         notifyStoreSync('orders');
-        if (j.emailStatus?.status === 'sent') {
+        notifyStoreSync('returns');
+        notifyStoreSync('ai');
+        if (j.refunded) {
+          toast.success(`Updated & Stripe refund processed (${j.refundReference})`);
+        } else if (j.emailStatus?.status === 'sent') {
           toast.success('Order updated & email sent to customer mailbox!');
         } else if (j.emailStatus?.status === 'failed') {
           toast.error(`Order updated, email failed: ${j.emailStatus.error || 'SMTP error'}`);
@@ -69,23 +87,45 @@ export default function AdminOrderDetailPage() {
   };
 
   const handleCancel = async () => {
-    if (!confirm('Cancel this order and restore stock?')) return;
-    const res = await fetch(`/api/orders/${params.id}`, { method: 'DELETE' });
-    const j = await res.json();
-    if (j.success) {
-      setOrder(j.data);
-      setStatus('cancelled');
-      notifyStoreSync('orders');
-      toast.success('Order cancelled & cancellation email sent!');
-    } else {
-      toast.error(j.error || 'Cannot cancel');
+    setCancelling(true);
+    try {
+      const res = await fetch(`/api/orders/${params.id}`, { method: 'DELETE' });
+      const j = await res.json();
+      if (j.success) {
+        setOrder(j.data);
+        setStatus(j.data.status);
+        setPaymentStatus(j.data.paymentStatus);
+        setCancelModalOpen(false);
+        notifyStoreSync('orders');
+        notifyStoreSync('returns');
+        notifyStoreSync('ai');
+        toast.success(
+          j.refunded
+            ? `Order cancelled & automatic Stripe refund issued (${j.refundReference})`
+            : 'Order cancelled & cancellation email sent!'
+        );
+      } else {
+        toast.error(j.error || 'Cannot cancel');
+      }
+    } finally {
+      setCancelling(false);
     }
   };
 
-  if (!order) return <div className="p-8 text-neutral-500 text-sm">Loading order...</div>;
+  if (!order) return <AdminDetailSkeleton />;
 
   return (
     <div className="max-w-5xl space-y-6">
+      <ConfirmModal
+        open={cancelModalOpen}
+        title="Cancel Order?"
+        message={`Are you sure you want to cancel order ${order.orderNumber} and restore product stock? A cancellation email will be sent to the customer.`}
+        confirmLabel="Cancel Order & Email Customer"
+        variant="danger"
+        loading={cancelling}
+        onCancel={() => setCancelModalOpen(false)}
+        onConfirm={() => void handleCancel()}
+      />
       <div className="flex items-center justify-between flex-wrap gap-3">
         <Link
           href="/admin/orders"
@@ -104,7 +144,8 @@ export default function AdminOrderDetailPage() {
           </a>
           {['pending', 'confirmed'].includes(order.status) && (
             <button
-              onClick={handleCancel}
+              type="button"
+              onClick={() => setCancelModalOpen(true)}
               className="px-4 py-2 bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 rounded-[10px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <XCircle className="w-4 h-4" /> Cancel Order &amp; Email Customer
@@ -232,6 +273,12 @@ export default function AdminOrderDetailPage() {
           {order.stripePaymentIntentId && (
             <p>
               <strong className="text-black">Stripe Intent:</strong> {order.stripePaymentIntentId}
+            </p>
+          )}
+          {order.refundReference && (
+            <p className="text-emerald-700">
+              <strong className="text-emerald-800">Refund Ref:</strong> {order.refundReference} (Rs.{' '}
+              {(order.refundAmount || order.total).toLocaleString()})
             </p>
           )}
           <div className="pt-3 border-t border-[#efefef] space-y-2">

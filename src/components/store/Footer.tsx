@@ -5,11 +5,6 @@ import Link from 'next/link';
 import { Plus, Minus } from 'lucide-react';
 import { useStoreData } from '@/components/providers/Providers';
 
-const MASTERCARD_SVG =
-  'https://pk.sapphireonline.pk/on/demandware.static/Sites-Sapphire-Site/-/default/dw773fb566/images/online_payment_icons-03.svg';
-const VISA_SVG =
-  'https://pk.sapphireonline.pk/on/demandware.static/Sites-Sapphire-Site/-/default/dwd105adf9/images/online_payment_icons-01.svg';
-
 export default function Footer() {
   const { settings, storefront } = useStoreData();
   const [email, setEmail] = useState('');
@@ -17,8 +12,8 @@ export default function Footer() {
   const [message, setMessage] = useState('');
   const [openCol, setOpenCol] = useState<string | null>(null);
 
-  const mastercardIcon = storefront?.paymentIcons?.mastercard || MASTERCARD_SVG;
-  const visaIcon = storefront?.paymentIcons?.visa || VISA_SVG;
+  const mastercardIcon = storefront?.paymentIcons?.mastercard || '';
+  const visaIcon = storefront?.paymentIcons?.visa || '';
 
   const toggleCol = (col: string) => setOpenCol((prev) => (prev === col ? null : col));
 
@@ -71,18 +66,19 @@ export default function Footer() {
               } md:block mt-4 space-y-2.5 text-[12px] leading-relaxed text-[#555]`}
             >
               <p>
-                ShopAssist AI — {settings.address}
+                {settings.storeName} — {settings.address}
               </p>
-              <p>
-                <a
-                  href={`mailto:${settings.supportEmail}`}
-                  className="hover:text-black transition-colors"
-                >
-                  {settings.supportEmail}
-                </a>
-              </p>
-              <p>+92(0)42 323-882-45</p>
-              <p>{settings.supportPhone}</p>
+              {settings.supportEmail && (
+                <p>
+                  <a
+                    href={`mailto:${settings.supportEmail}`}
+                    className="hover:text-black transition-colors"
+                  >
+                    {settings.supportEmail}
+                  </a>
+                </p>
+              )}
+              {settings.supportPhone && <p>{settings.supportPhone}</p>}
             </div>
           </div>
 
@@ -276,10 +272,14 @@ export default function Footer() {
             &copy; COPYRIGHT {new Date().getFullYear()} SHOPASSIST AI
           </p>
           <div className="flex items-center gap-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={mastercardIcon} alt="Mastercard" className="h-[24px] w-auto" />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={visaIcon} alt="Visa" className="h-[24px] w-auto" />
+            {mastercardIcon && (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img src={mastercardIcon} alt="Mastercard" className="h-[24px] w-auto" />
+            )}
+            {visaIcon && (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img src={visaIcon} alt="Visa" className="h-[24px] w-auto" />
+            )}
           </div>
         </div>
       </div>
