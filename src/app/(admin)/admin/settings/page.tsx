@@ -106,7 +106,7 @@ export default function AdminSettingsPage() {
 
   return (
     <div className="space-y-6 max-w-5xl">
-      <div className="flex flex-wrap gap-2">
+      <div className="flex overflow-x-auto sm:flex-wrap gap-2 pb-1">
         {[
           { id: 'general', label: 'Store & Shipping', icon: Store },
           { id: 'cms', label: 'Storefront CMS', icon: LayoutTemplate },
@@ -119,7 +119,7 @@ export default function AdminSettingsPage() {
           <button
             key={t.id}
             onClick={() => setTab(t.id as typeof tab)}
-            className={`flex items-center gap-2 px-4 py-2 rounded-[10px] text-xs font-semibold cursor-pointer transition-colors ${
+            className={`flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-[10px] text-xs font-semibold cursor-pointer transition-colors shrink-0 ${
               tab === t.id
                 ? 'bg-black text-white'
                 : 'bg-white border border-[#e5e5e5] text-[#555555] hover:border-black hover:text-black'

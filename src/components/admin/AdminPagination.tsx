@@ -71,7 +71,7 @@ export default function AdminPagination({
   return (
     <div
       className={`border-t border-[#efefef] bg-[#fafafa] flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-        compact ? 'px-4 py-3 text-[11px]' : 'px-5 py-3.5 text-xs'
+        compact ? 'px-4 py-3 text-[11px]' : 'px-4 sm:px-5 py-3.5 text-xs'
       }`}
     >
       {/* Left: Range + Customizable Page Size */}

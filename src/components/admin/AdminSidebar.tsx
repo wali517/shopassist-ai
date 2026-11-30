@@ -17,6 +17,7 @@ import {
   ChevronRight,
   LogOut,
   ExternalLink,
+  X,
 } from 'lucide-react';
 import { notifyStoreSync } from '@/lib/sync';
 import { clearTabSession } from '@/lib/tabAuth';
@@ -36,31 +37,41 @@ const NAV_ITEMS = [
 
 export default function AdminSidebar({
   open,
+  mobileOpen = false,
   onToggle,
+  onCloseMobile,
 }: {
   open: boolean;
+  mobileOpen?: boolean;
   onToggle: () => void;
+  onCloseMobile?: () => void;
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const expanded = open || mobileOpen;
 
   const handleLogout = async () => {
     clearTabSession();
     await fetch('/api/admin/auth', { method: 'DELETE' });
     await signOut({ redirect: false });
     notifyStoreSync('auth');
+    onCloseMobile?.();
     router.push('/admin/login');
   };
 
   return (
     <aside
       className={`fixed left-0 top-0 h-full bg-white border-r border-[#e5e5e5] flex flex-col z-40 transition-all duration-300 ${
-        open ? 'w-64' : 'w-16'
-      }`}
+        mobileOpen ? 'translate-x-0 w-72 max-w-[85vw]' : '-translate-x-full lg:translate-x-0'
+      } ${open ? 'lg:w-64' : 'lg:w-16'}`}
     >
       <div className="h-16 flex items-center justify-between px-3.5 border-b border-[#efefef] shrink-0">
-        {open ? (
-          <Link href="/admin/dashboard" className="flex items-center gap-2.5 min-w-0">
+        {expanded ? (
+          <Link
+            href="/admin/dashboard"
+            onClick={() => onCloseMobile?.()}
+            className="flex items-center gap-2.5 min-w-0"
+          >
             <LogoMark size={28} tone="dark" />
             <div className="min-w-0">
               <div className="flex items-center gap-1 leading-none">
@@ -85,9 +96,19 @@ export default function AdminSidebar({
           <button
             onClick={onToggle}
             aria-label="Collapse sidebar"
-            className="text-neutral-500 hover:text-black p-1 rounded-lg hover:bg-neutral-100 cursor-pointer"
+            className="hidden lg:inline-flex text-neutral-500 hover:text-black p-1 rounded-lg hover:bg-neutral-100 cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
+          </button>
+        )}
+        {onCloseMobile && (
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Close sidebar"
+            className="lg:hidden text-neutral-500 hover:text-black p-1.5 rounded-lg hover:bg-neutral-100 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
           </button>
         )}
       </div>
@@ -96,7 +117,7 @@ export default function AdminSidebar({
         <button
           onClick={onToggle}
           aria-label="Expand sidebar"
-          className="absolute -right-3 top-20 bg-white border border-[#e5e5e5] rounded-full p-1 text-neutral-600 hover:text-black shadow-sm cursor-pointer"
+          className="hidden lg:inline-flex absolute -right-3 top-20 bg-white border border-[#e5e5e5] rounded-full p-1 text-neutral-600 hover:text-black shadow-sm cursor-pointer"
         >
           <ChevronRight className="w-3 h-3" />
         </button>
@@ -109,15 +130,16 @@ export default function AdminSidebar({
             <Link
               key={href}
               href={href}
-              title={!open ? label : undefined}
+              onClick={() => onCloseMobile?.()}
+              title={!expanded ? label : undefined}
               className={`flex items-center gap-3 px-3 py-2.5 rounded-[10px] transition-colors ${
                 isActive
                   ? 'bg-black text-white shadow-xs'
                   : 'text-[#555555] hover:bg-[#f4f4f6] hover:text-black'
-              } ${!open ? 'justify-center' : ''}`}
+              } ${!expanded ? 'justify-center' : ''}`}
             >
               <Icon className="w-4 h-4 shrink-0" />
-              {open && <span className="text-xs font-medium tracking-wide truncate">{label}</span>}
+              {expanded && <span className="text-xs font-medium tracking-wide truncate">{label}</span>}
             </Link>
           );
         })}
@@ -128,12 +150,12 @@ export default function AdminSidebar({
           href="/"
           target="_blank"
           rel="noopener noreferrer"
-          title={!open ? 'Open Storefront' : undefined}
+          title={!expanded ? 'Open Storefront' : undefined}
           className={`flex items-center px-3 py-2 rounded-[10px] bg-black text-white hover:bg-neutral-800 text-xs font-medium transition-colors ${
-            open ? 'justify-between' : 'justify-center'
+            expanded ? 'justify-between' : 'justify-center'
           }`}
         >
-          {open ? (
+          {expanded ? (
             <>
               <span>Open Storefront</span>
               <ExternalLink className="w-3.5 h-3.5" />
@@ -144,13 +166,13 @@ export default function AdminSidebar({
         </a>
         <button
           onClick={handleLogout}
-          title={!open ? 'Sign Out' : undefined}
+          title={!expanded ? 'Sign Out' : undefined}
           className={`w-full flex items-center gap-2 px-3 py-2 rounded-[10px] text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer ${
-            !open ? 'justify-center' : ''
+            !expanded ? 'justify-center' : ''
           }`}
         >
           <LogOut className="w-4 h-4" />
-          {open && <span>Sign Out</span>}
+          {expanded && <span>Sign Out</span>}
         </button>
       </div>
     </aside>

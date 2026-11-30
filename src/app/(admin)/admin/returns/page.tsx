@@ -64,8 +64,71 @@ export default function AdminReturnsPage() {
           Return &amp; Refund Requests ({returns.length})
         </h2>
       </div>
-      <div className="overflow-x-auto">
-        <table className="w-full text-xs text-left">
+      <div className="md:hidden divide-y divide-[#f2f2f2]">
+        {loading ? (
+          <div className="p-4 space-y-3">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div key={idx} className="space-y-2">
+                <SkeletonBox className="h-4 w-32" />
+                <SkeletonBox className="h-3 w-48" />
+                <SkeletonBox className="h-8 w-full rounded-lg" />
+              </div>
+            ))}
+          </div>
+        ) : (
+          paginatedReturns.map((r) => (
+            <div key={r._id} className="p-4 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-black">{r.returnNumber}</span>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#f4f4f6] border border-[#e5e5e5] text-[#222222] uppercase text-[10px] font-medium">
+                  {r.status}
+                </span>
+              </div>
+              <div className="text-[#444444]">
+                Order: <strong className="text-black">{r.orderNumber}</strong> · {r.customerName || r.customerEmail}
+              </div>
+              <div className="text-[#666666]">{r.reason}</div>
+              <div className="font-semibold text-black">
+                Rs. {r.refundAmount.toLocaleString()} ({r.refundStatus})
+              </div>
+              <input
+                value={notesById[r._id] || ''}
+                onChange={(e) =>
+                  setNotesById((prev) => ({ ...prev, [r._id]: e.target.value }))
+                }
+                placeholder="Optional reply note for email..."
+                className="w-full bg-white border border-[#e5e5e5] hover:border-black rounded-lg px-3 py-2 text-xs text-black outline-none transition-colors"
+              />
+              <div className="grid grid-cols-3 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => updateReturn(r._id, 'approved', 'initiated')}
+                  className="py-2 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" /> Approve
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateReturn(r._id, 'rejected', 'none')}
+                  className="py-2 rounded-lg bg-red-50 text-red-700 border border-red-200 font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" /> Reject
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateReturn(r._id, 'refunded', 'completed')}
+                  className="py-2 rounded-lg bg-black text-white font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Refund
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full min-w-[780px] text-xs text-left">
           <thead className="border-b border-[#efefef] text-[#666666] bg-[#fafafa] uppercase tracking-wider text-[10px]">
             <tr>
               <th className="p-4">Return #</th>

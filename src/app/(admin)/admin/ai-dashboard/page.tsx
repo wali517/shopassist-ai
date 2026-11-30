@@ -276,13 +276,15 @@ function AdminAIDashboardContent() {
   return (
     <div className="space-y-6">
       {/* Clickable KPI Cards (hover border only) */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-        {kpiCards.map((c) => (
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+        {kpiCards.map((c, idx) => (
           <button
             key={c.key}
             type="button"
             onClick={c.onClick}
-            className="text-left bg-white border border-[#e5e5e5] hover:border-black rounded-2xl p-4 shadow-xs transition-colors cursor-pointer"
+            className={`text-left bg-white border border-[#e5e5e5] hover:border-black rounded-2xl p-3.5 sm:p-4 shadow-xs transition-colors cursor-pointer ${
+              idx === 4 ? 'col-span-2 sm:col-span-1' : ''
+            }`}
           >
             <div className="flex items-center justify-between mb-2">
               <c.icon className={`w-5 h-5 ${c.color}`} />

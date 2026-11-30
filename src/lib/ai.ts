@@ -140,6 +140,8 @@ const STOPWORDS = new Set([
   'for',
   'from',
   'get',
+  'gift',
+  'gifts',
   'give',
   'good',
   'have',
@@ -179,6 +181,8 @@ const STOPWORDS = new Set([
   'need',
   'new',
   'nice',
+  'occasion',
+  'occasions',
   'of',
   'offer',
   'offers',
@@ -205,6 +209,7 @@ const STOPWORDS = new Set([
   'sale',
   'sell',
   'shop',
+  'should',
   'show',
   'similar',
   'site',
@@ -236,6 +241,8 @@ const STOPWORDS = new Set([
   'types',
   'under',
   'want',
+  'wear',
+  'wearing',
   'website',
   'what',
   'whats',
@@ -753,7 +760,9 @@ function searchCatalogProducts(
       ]
       : []
   );
-  const searchTokens = rawTokens.filter((t) => !catTokens.has(t));
+  const searchTokens = rawTokens
+    .filter((t) => !catTokens.has(t))
+    .flatMap((t) => (t === 'wedding' ? ['velvet', 'festive'] : t === 'party' ? ['velvet', 'embroidered'] : [t]));
 
   // Score every candidate in pool dynamically against real catalog fields using exact whole-word plural matching
   const scored = pool.map((p) => {
@@ -823,6 +832,7 @@ function searchCatalogProducts(
       'winter', 'summer', 'festive', 'formal', 'casual', 'warm', 'soft', 'modern',
       'classic', 'daily', 'evening', 'everyday', 'elegant', 'cropped', 'oversized', 'printed',
       'embroidered', 'structured', 'tailored', 'flared', 'asymmetrical', 'regular', 'slim',
+      'wedding', 'party', 'eid', 'dinner', 'office', 'university',
     ]);
 
     const unmatchedCoreNouns = searchTokens.filter((tok) => {
@@ -1547,6 +1557,67 @@ function extractAddressChangeInput(
   return { street: rawAddress };
 }
 
+let llmCooldownUntil = 0;
+
+async function callGroundedLLM(params: {
+  apiKey: string;
+  storeName: string;
+  systemPrompt: string;
+  history?: ChatHistoryItem[];
+  userMessage: string;
+}): Promise<string | null> {
+  if (Date.now() < llmCooldownUntil) return null;
+  const isOpenRouter = params.apiKey.startsWith('sk-or-');
+  const openai = new OpenAI({
+    apiKey: params.apiKey,
+    timeout: 12000,
+    ...(isOpenRouter
+      ? {
+          baseURL: 'https://openrouter.ai/api/v1',
+          defaultHeaders: {
+            'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000',
+            'X-Title': params.storeName,
+          },
+        }
+      : {}),
+  });
+
+  const candidateModels = isOpenRouter
+    ? ['openrouter/free', 'openai/gpt-4o-mini']
+    : ['gpt-4o-mini'];
+
+  const messages = [
+    { role: 'system' as const, content: params.systemPrompt },
+    ...(params.history || []).slice(-6).map((h) => ({
+      role: h.role as 'user' | 'assistant',
+      content: h.content,
+    })),
+    { role: 'user' as const, content: params.userMessage },
+  ];
+
+  for (const model of candidateModels) {
+    try {
+      const completion = await openai.chat.completions.create({
+        model,
+        temperature: 0.2,
+        max_tokens: 700,
+        messages,
+      });
+      const text = completion.choices[0]?.message?.content?.trim();
+      if (text) {
+        return text;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/\b429\b|\b402\b|rate limit|insufficient credits/i.test(msg)) {
+        llmCooldownUntil = Date.now() + 5 * 60 * 1000;
+      }
+      console.warn(`LLM model ${model} fallback:`, msg);
+    }
+  }
+  return null;
+}
+
 export async function processAIChat(params: {
   message: string;
   sessionId: string;
@@ -1660,9 +1731,9 @@ export async function processAIChat(params: {
 
   // Strict store/website domain classification (avoids false positives on math/science/off-topic questions)
   const storeCatalogTerms =
-    /\b(khaddar|velvet|marina|dobby|cambric|cotton|satin|bedford|unstitched|blazers?|coats?|sweaters?|cardigans?|jackets?|dresses?|peshwas|pants|trousers?|shirts?|tops?|shawls?|perfumes?|fragrances?|scents?|mists?|rouge|echo|matcha|no\.?\s*9|west|ready to wear|pret|collections?|shopassist|outfits?|suits?|2-piece|3-piece|2pc|3pc)\b/i;
+    /\b(khaddar|velvet|marina|dobby|cambric|cotton|satin|bedford|unstitched|blazers?|coats?|sweaters?|cardigans?|jackets?|dresses?|peshwas|pants|trousers?|shirts?|tops?|shawls?|perfumes?|fragrances?|scents?|mists?|rouge|echo|matcha|no\.?\s*9|west|ready to wear|pret|collections?|shopassist|outfits?|suits?|2-piece|3-piece|2pc|3pc|wedding|festive|formal|casual|winter|summer)\b/i;
   const storeActionTerms =
-    /\b(recommend|suggest|shipping|delivery|courier|payment|pay|stripe|visa|mastercard|cod|cash on delivery|coupon|promo|welcome10|contact|phone|email|address|store location|website|account|login|register|cart|bag|checkout|wishlist|policy|policies|faq|size guide|size chart|what sizes|catalog|category|categories|in stock|out of stock|cheapest|lowest(?:\s+pric(?:e|ed|es))?|lower\s+pric(?:e|ed|es)|highest(?:\s+pric(?:e|ed|es))?|higher\s+pric(?:e|ed|es)|most expensive|least expensive|affordable|inexpensive|priciest|costliest|new arrivals?|trending|special offers?|on sale|compare price)\b/i;
+    /\b(recommend|suggest|shipping|delivery|courier|payment|pay|stripe|visa|mastercard|cod|cash on delivery|coupon|promo|welcome10|contact|phone|email|address|store location|website|account|login|register|cart|bag|checkout|wishlist|policy|policies|faq|size guide|size chart|what sizes|catalog|category|categories|in stock|out of stock|cheapest|lowest(?:\s+pric(?:e|ed|es))?|lower\s+pric(?:e|ed|es)|highest(?:\s+pric(?:e|ed|es))?|higher\s+pric(?:e|ed|es)|most expensive|least expensive|affordable|inexpensive|priciest|costliest|new arrivals?|trending|special offers?|on sale|compare price|wear|gift|occasion)\b/i;
   const catalogQueryPhrasing =
     /\b(do you (have|sell|carry|offer)|what (products|items|suits|clothes|dresses|fragrances|sizes|colors)|show\s+(?:me|ready to wear|unstitched|west|fragrances?|perfumes?|khaddar|velvet|coats?|blazers?|suits?|shirts?|dresses?|items?|products?|highest|higher|lowest|lower|cheapest|most expensive|all)|(?:highest|higher|lowest|lower|cheapest|most expensive)\s+(?:pric(?:e|ed|es)\s+)?(?:product|products|item|items|suit|suits|fragrance|fragrances|outfit|outfits)|is .*\b(?:available|in stock)\b|price of|how much (is|are|for)|anything under|under rs\.?|below rs\.?|above rs\.?|over rs\.?|between rs\.?|rs\.?\s*\d+|pkr\s*\d+)\b/i;
 
@@ -2218,75 +2289,107 @@ export async function processAIChat(params: {
         wantsMostExpensive: false,
       };
 
-  const matchedPolicies = isWebsiteRelated ? await matchPoliciesFromDB(msg) : [];
+  const matchedPolicies = await matchPoliciesFromDB(msg);
   const budget = catalogResult.budget.max;
 
-  // --- OPTIONAL OPENAI GPT-4o-mini WHEN CONFIGURED ---
-  if (process.env.OPENAI_API_KEY) {
-    try {
-      const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-      const completion = await openai.chat.completions.create({
-        model: 'gpt-4o-mini',
-        temperature: isWebsiteRelated ? 0.2 : 0.4,
-        max_tokens: 380,
-        messages: [
-          {
-            role: 'system',
-            content: `You are ${liveCtx.settings?.aiBotName || 'ShopAssist AI'}, the helpful assistant for ${storeName}, connected live to MongoDB.
-
-LIVE DATABASE CONTEXT:
-${liveCtx.promptContext}
-
-STRICT INSTRUCTIONS:
-1. Answer the user's actual question directly and accurately first.
-2. For store, product, pricing, promo code (WELCOME10), shipping, return policy, sizing, or contact questions: cite ONLY verified facts from LIVE DATABASE CONTEXT above. If an item/budget doesn't exist in the catalog, state that clearly instead of guessing.
-3. For general knowledge, math, science, or coding questions unrelated to the store: answer the user's question accurately, concisely, and clearly.`,
-          },
-          ...(params.history || []).slice(-6).map((h) => ({
-            role: h.role as 'user' | 'assistant',
-            content: h.content,
-          })),
-          { role: 'user', content: msg },
-        ],
-      });
-
-      const aiText = completion.choices[0]?.message?.content?.trim();
-      if (aiText) {
-        const cards = catalogResult.matches.map(toProductCard);
-        if (cards.length > 0) {
-          actionsTaken.push(`recommend_products:count=${cards.length}`);
-          sources.push({ type: 'product', title: `${storeName} Product Catalog`, url: '/products' });
-        }
-        if (matchedPolicies.length > 0) {
-          matchedPolicies.slice(0, 2).forEach((p) =>
-            sources.push({
-              type: 'policy',
-              title: p.title,
-              url: p.id === 'refund-1' ? '/policies/returns#refunds' : p.slug === 'faq' ? '/faq' : `/policies/${p.slug}`,
+  // --- LIVE LLM (OPENROUTER / OPENAI) GROUNDED IN LIVE STORE DATA ---
+  const llmApiKey = (process.env.OPENAI_API_KEY || '').trim();
+  if (llmApiKey) {
+    const verifiedMatchesBlock =
+      catalogResult.matches.length > 0
+        ? `\nVERIFIED MATCHING PRODUCTS FOR THIS QUERY (in exact priority/price order — present ONLY these):\n` +
+          catalogResult.matches
+            .map((p, idx) => {
+              const was = p.comparePrice && p.comparePrice > p.price ? ` (was Rs. ${p.comparePrice.toLocaleString()})` : '';
+              return `${idx + 1}. ${p.name} | Category: ${p.category?.name || 'General'} | Price: Rs. ${p.price.toLocaleString()}${was} | Stock: ${p.stock} | Sizes: ${(p.sizes || []).join(', ') || 'Standard'} | Colors: ${(p.colors || []).join(', ') || 'N/A'} | Material: ${p.material || 'N/A'} | Care: ${p.careInstructions || 'N/A'}`;
             })
-          );
-          actionsTaken.push(`policy_lookup:${matchedPolicies.map((p) => p.id).join(',')}`);
-        }
-        if (sources.length === 0) {
-          sources.push({ type: 'faq', title: `${storeName} Assistant`, url: '/faq' });
-        }
-        actionsTaken.push(isWebsiteRelated ? 'openai_store_answer' : 'openai_general_answer');
+            .join('\n')
+        : catalogResult.specificSearchMissed
+          ? `\nCATALOG CHECK RESULT: 0 in-stock products matched the customer's exact filter/budget. Inform them clearly using only real categories (${liveCtx.categories.map((c) => c.name).join(', ')}) and real starting price.`
+          : '';
 
-        return {
-          reply: aiText,
-          intent: cards.length > 0 ? 'product_recommendation' : matchedPolicies.length > 0 ? 'policy_inquiry' : isWebsiteRelated ? 'general_inquiry' : 'general_knowledge',
-          sources,
-          actionsTaken,
-          suggestedProducts: cards.length > 0 ? cards : undefined,
-          followUpSuggestions: isWebsiteRelated
+    const activeProductBlock = activePageProduct
+      ? `\nCUSTOMER IS CURRENTLY VIEWING: ${activePageProduct.name} (SKU: ${activePageProduct.sku}, Price: Rs. ${activePageProduct.price.toLocaleString()}, Category: ${activePageProduct.category?.name || 'General'})`
+      : '';
+
+    const systemPrompt = `You are ${liveCtx.settings?.aiBotName || 'ShopAssist AI'}, the intelligent shopping and customer support assistant for ${storeName}.
+
+LIVE STORE CONTEXT:
+${liveCtx.promptContext}${activeProductBlock}${verifiedMatchesBlock}
+
+STRICT ACCURACY RULES:
+1. Understand the customer's exact intent first (whether they are asking about product availability, highest/lowest price, budget filtering, outfit/gift recommendations, comparisons, sizing, shipping, payments, promo code WELCOME10, return/refund policy, or general questions).
+2. NEVER invent products, prices, SKUs, stock counts, or policies. Cite ONLY verified facts from LIVE STORE CONTEXT above.
+3. When VERIFIED MATCHING PRODUCTS are listed above, respond with ONLY those exact items in that exact order with their exact Rs. prices and details.
+4. For policy/shipping/return/payment questions, give clear, concise answers grounded in STORE POLICIES & FAQS.
+5. NEVER mention internal database names (such as MongoDB), backend code, or API keys in your response.`;
+
+    const aiText = await callGroundedLLM({
+      apiKey: llmApiKey,
+      storeName,
+      systemPrompt,
+      history: params.history,
+      userMessage: msg,
+    });
+
+    if (aiText) {
+      let matchedProductsForCards = catalogResult.matches;
+      if (matchedProductsForCards.length === 0 && !catalogResult.specificSearchMissed) {
+        const replyLower = aiText.toLowerCase();
+        matchedProductsForCards = liveCtx.products
+          .filter(
+            (p) =>
+              p.stock > 0 &&
+              (replyLower.includes(p.name.toLowerCase()) || replyLower.includes(p.sku.toLowerCase()))
+          )
+          .slice(0, 4);
+      }
+
+      const cards = matchedProductsForCards.map(toProductCard);
+      if (cards.length > 0) {
+        actionsTaken.push(`recommend_products:count=${cards.length}`);
+        sources.push({ type: 'product', title: `${storeName} Product Catalog`, url: '/products' });
+      }
+      if (matchedPolicies.length > 0) {
+        matchedPolicies.slice(0, 2).forEach((p) =>
+          sources.push({
+            type: 'policy',
+            title: p.title,
+            url: p.id === 'refund-1' ? '/policies/returns#refunds' : p.slug === 'faq' ? '/faq' : `/policies/${p.slug}`,
+          })
+        );
+        actionsTaken.push(`policy_lookup:${matchedPolicies.map((p) => p.id).join(',')}`);
+      }
+      if (sources.length === 0) {
+        sources.push({ type: 'faq', title: `${storeName} Assistant`, url: '/faq' });
+      }
+      actionsTaken.push(isWebsiteRelated || cards.length > 0 ? 'llm_store_answer' : 'llm_general_answer');
+
+      const resolvedIntent = isAskingReturnPolicy
+        ? 'return_policy'
+        : /\b(shipping|delivery|courier|free shipping)\b/i.test(lower)
+          ? 'shipping_policy'
+          : cards.length > 0
+            ? 'product_recommendation'
+            : matchedPolicies.length > 0
+              ? 'policy_inquiry'
+              : isWebsiteRelated
+                ? 'general_inquiry'
+                : 'general_knowledge';
+
+      return {
+        reply: aiText,
+        intent: resolvedIntent,
+        sources,
+        actionsTaken,
+        suggestedProducts: cards.length > 0 ? cards : undefined,
+        followUpSuggestions:
+          isWebsiteRelated || cards.length > 0
             ? ['Browse Ready to Wear', 'Show Fragrances', 'View Shipping & Returns']
             : ['Winter Khaddar under Rs. 8,000', 'Show Fragrances', 'Track an Order'],
-          escalated: false,
-          resolved: true,
-        };
-      }
-    } catch (err) {
-      console.warn('OpenAI fallback triggered:', err instanceof Error ? err.message : err);
+        escalated: false,
+        resolved: true,
+      };
     }
   }
 

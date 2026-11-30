@@ -127,7 +127,7 @@ export default function AdminProductsPage() {
         </div>
         <Link
           href="/admin/products/new"
-          className="flex items-center gap-2 bg-black hover:bg-neutral-800 text-white px-4 py-2.5 rounded-[10px] text-xs font-semibold uppercase tracking-wider"
+          className="flex items-center justify-center gap-2 bg-black hover:bg-neutral-800 text-white px-4 py-2.5 rounded-[10px] text-xs font-semibold uppercase tracking-wider w-full sm:w-auto"
         >
           <Plus className="w-4 h-4" /> Add New Product
         </Link>
@@ -162,8 +162,90 @@ export default function AdminProductsPage() {
       </div>
 
       <div className="bg-white border border-[#e5e5e5] rounded-2xl overflow-hidden shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
+        <div className="md:hidden divide-y divide-[#f2f2f2]">
+          {loading ? (
+            <div className="p-4 space-y-3">
+              {Array.from({ length: 4 }).map((_, idx) => (
+                <div key={idx} className="flex items-center gap-3">
+                  <SkeletonBox className="w-12 h-14 rounded shrink-0" />
+                  <div className="flex-1 space-y-2">
+                    <SkeletonBox className="h-4 w-3/4" />
+                    <SkeletonBox className="h-3 w-1/2" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="p-10 text-center text-neutral-500 text-xs">
+              <Package className="w-8 h-8 mx-auto mb-2 opacity-40" /> No products match filter
+            </div>
+          ) : (
+            paginatedProducts.map((p) => (
+              <div key={p._id} className="p-4 space-y-3">
+                <div className="flex items-start gap-3">
+                  <SafeImage
+                    src={p.images?.[0]}
+                    alt={p.name}
+                    className="w-12 h-14 object-cover rounded bg-neutral-100 border border-[#ececec] shrink-0"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-semibold text-black line-clamp-1">{p.name}</div>
+                    <div className="text-[11px] text-[#666666] mt-0.5">
+                      {p.category?.name || 'Uncategorized'} · {p.sku}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                      <span className="text-xs font-bold text-black">Rs. {p.price.toLocaleString()}</span>
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          p.stock === 0 ? 'text-red-600' : p.stock <= 5 ? 'text-amber-600' : 'text-emerald-700'
+                        }`}
+                      >
+                        {p.stock === 0 ? 'Out of stock' : `${p.stock} in stock`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => toggleActive(p)}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer ${
+                          p.isActive
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
+                        }`}
+                      >
+                        {p.isActive ? 'Active' : 'Inactive'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <a
+                    href={`/products/${p.slug}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border border-[#e5e5e5] text-xs font-medium text-black"
+                  >
+                    <Eye className="w-3.5 h-3.5" /> View
+                  </a>
+                  <Link
+                    href={`/admin/products/${p._id}/edit`}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border border-[#e5e5e5] text-xs font-medium text-black"
+                  >
+                    <Edit className="w-3.5 h-3.5" /> Edit
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget({ id: p._id, name: p.name })}
+                    className="inline-flex items-center justify-center px-3 py-2 rounded-lg border border-red-200 text-red-600 text-xs font-medium cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
+          <table className="w-full min-w-[680px] text-xs text-left">
             <thead className="border-b border-[#efefef] text-[#666666] bg-[#fafafa] uppercase tracking-wider text-[10px]">
               <tr>
                 <th className="p-4">Product</th>

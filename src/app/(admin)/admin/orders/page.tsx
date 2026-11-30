@@ -94,8 +94,54 @@ export default function AdminOrdersPage() {
       </form>
 
       <div className="bg-white border border-[#e5e5e5] rounded-2xl overflow-hidden shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
+        <div className="md:hidden divide-y divide-[#f2f2f2]">
+          {loading ? (
+            <div className="p-4 space-y-3">
+              {Array.from({ length: 4 }).map((_, idx) => (
+                <div key={idx} className="space-y-2">
+                  <div className="flex justify-between">
+                    <SkeletonBox className="h-4 w-28" />
+                    <SkeletonBox className="h-5 w-20 rounded-full" />
+                  </div>
+                  <SkeletonBox className="h-3.5 w-48" />
+                </div>
+              ))}
+            </div>
+          ) : orders.length === 0 ? (
+            <div className="p-8 text-center text-xs text-neutral-500">No orders found</div>
+          ) : (
+            orders.map((o) => (
+              <div key={o._id} className="p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-black text-xs">{o.orderNumber}</span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#f4f4f6] border border-[#e5e5e5] text-[#222222] uppercase text-[10px] font-medium">
+                    {o.status.replace('_', ' ')}
+                  </span>
+                </div>
+                <div className="text-xs text-[#444444]">
+                  {o.shippingAddress?.name || o.guestName || 'Guest'} · {new Date(o.createdAt).toLocaleDateString()}
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <div>
+                    <div className="text-xs font-bold text-black">Rs. {o.total.toLocaleString()}</div>
+                    <div className="text-[10px] text-[#666666] uppercase">
+                      {o.paymentMethod} ({o.paymentStatus})
+                    </div>
+                  </div>
+                  <Link
+                    href={`/admin/orders/${o._id}`}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[8px] border border-[#e5e5e5] bg-white hover:border-black text-xs font-semibold text-black"
+                  >
+                    <Eye className="w-3.5 h-3.5" /> Open
+                  </Link>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
+          <table className="w-full min-w-[700px] text-xs text-left">
             <thead className="border-b border-[#efefef] text-[#666666] uppercase tracking-wider text-[10px] bg-[#fafafa]">
               <tr>
                 <th className="p-4">Order #</th>

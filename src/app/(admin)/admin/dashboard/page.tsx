@@ -105,7 +105,7 @@ export default function AdminDashboardPage() {
       </div>
 
       <div className="bg-white border border-[#e5e5e5] rounded-2xl p-5 shadow-xs">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>
             <h2 className="text-black font-semibold text-sm uppercase tracking-[0.06em]">
               AI Customer Support &amp; Operations Dashboard
@@ -136,14 +136,37 @@ export default function AdminDashboardPage() {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         <div className="xl:col-span-2 bg-white border border-[#e5e5e5] rounded-2xl p-5 shadow-xs">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h3 className="text-black font-semibold text-sm uppercase tracking-[0.06em]">Recent Orders</h3>
             <Link href="/admin/orders" className="text-black font-semibold hover:underline text-xs flex items-center gap-1">
               Manage Orders <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
+          <div className="md:hidden space-y-2.5">
+            {data.recentOrders.map((o) => (
+              <Link
+                key={o._id}
+                href={`/admin/orders/${o._id}`}
+                className="block rounded-xl border border-[#ececec] hover:border-black p-3.5 transition-colors bg-[#fafafa]"
+              >
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="font-bold text-black text-xs">{o.orderNumber}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-white border border-[#e5e5e5] text-[#222222] uppercase text-[10px] font-medium">
+                    {o.status}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[#555555] truncate">
+                    {o.shippingAddress?.name || o.guestName || 'Guest'} · <span className="uppercase">{o.paymentStatus}</span>
+                  </span>
+                  <span className="font-bold text-black shrink-0">Rs. {o.total.toLocaleString()}</span>
+                </div>
+              </Link>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full min-w-[540px] text-xs text-left">
               <thead>
                 <tr className="text-[#666666] border-b border-[#efefef] uppercase tracking-wider text-[10px]">
                   <th className="pb-3">Order #</th>
@@ -179,7 +202,7 @@ export default function AdminDashboardPage() {
         </div>
 
         <div className="bg-white border border-[#e5e5e5] rounded-2xl p-5 shadow-xs">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h3 className="text-black font-semibold text-sm uppercase tracking-[0.06em]">Low Stock Alerts</h3>
             <Link href="/admin/products" className="text-black font-semibold hover:underline text-xs flex items-center gap-1">
               Inventory <ArrowRight className="w-3.5 h-3.5" />
@@ -213,20 +236,20 @@ export default function AdminDashboardPage() {
         <h3 className="text-black font-semibold text-sm uppercase tracking-[0.06em] mb-3">
           Quick Store Management
         </h3>
-        <div className="flex flex-wrap gap-3">
-          <Link href="/admin/products/new" className="flex items-center gap-2 px-4 py-2.5 rounded-[10px] bg-black hover:bg-neutral-800 text-white text-xs font-semibold">
+        <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2.5 sm:gap-3">
+          <Link href="/admin/products/new" className="flex items-center justify-center sm:justify-start gap-2 px-4 py-2.5 rounded-[10px] bg-black hover:bg-neutral-800 text-white text-xs font-semibold">
             <Plus className="w-4 h-4" /> Add Product
           </Link>
-          <Link href="/admin/categories" className="flex items-center gap-2 px-4 py-2.5 rounded-[10px] bg-white border border-[#e5e5e5] hover:border-black text-black text-xs font-semibold">
+          <Link href="/admin/categories" className="flex items-center justify-center sm:justify-start gap-2 px-4 py-2.5 rounded-[10px] bg-white border border-[#e5e5e5] hover:border-black text-black text-xs font-semibold">
             Manage Categories
           </Link>
-          <Link href="/admin/orders" className="flex items-center gap-2 px-4 py-2.5 rounded-[10px] bg-white border border-[#e5e5e5] hover:border-black text-black text-xs font-semibold">
+          <Link href="/admin/orders" className="flex items-center justify-center sm:justify-start gap-2 px-4 py-2.5 rounded-[10px] bg-white border border-[#e5e5e5] hover:border-black text-black text-xs font-semibold">
             Orders &amp; Tracking
           </Link>
-          <Link href="/admin/tickets" className="flex items-center gap-2 px-4 py-2.5 rounded-[10px] bg-white border border-[#e5e5e5] hover:border-black text-black text-xs font-semibold">
+          <Link href="/admin/tickets" className="flex items-center justify-center sm:justify-start gap-2 px-4 py-2.5 rounded-[10px] bg-white border border-[#e5e5e5] hover:border-black text-black text-xs font-semibold">
             Support Tickets ({data.aiStats.pendingTickets})
           </Link>
-          <Link href="/admin/settings" className="flex items-center gap-2 px-4 py-2.5 rounded-[10px] bg-white border border-[#e5e5e5] hover:border-black text-black text-xs font-semibold">
+          <Link href="/admin/settings" className="flex items-center justify-center sm:justify-start gap-2 px-4 py-2.5 rounded-[10px] bg-white border border-[#e5e5e5] hover:border-black text-black text-xs font-semibold">
             Settings &amp; Store CMS
           </Link>
         </div>

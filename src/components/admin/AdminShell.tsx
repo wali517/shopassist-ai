@@ -13,6 +13,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
   const pathname = usePathname();
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const isLoginPage = pathname === '/admin/login';
 
@@ -71,14 +72,26 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
 
   return (
     <div className="min-h-screen bg-[#f9f9fb] text-[#222222] flex">
-      <AdminSidebar open={sidebarOpen} onToggle={() => setSidebarOpen(!sidebarOpen)} />
+      {mobileMenuOpen && (
+        <div
+          aria-hidden="true"
+          onClick={() => setMobileMenuOpen(false)}
+          className="fixed inset-0 bg-black/40 backdrop-blur-[1px] z-30 lg:hidden"
+        />
+      )}
+      <AdminSidebar
+        open={sidebarOpen}
+        mobileOpen={mobileMenuOpen}
+        onToggle={() => setSidebarOpen(!sidebarOpen)}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+      />
       <div
-        className={`flex-1 flex flex-col min-w-0 transition-all duration-300 ${
-          sidebarOpen ? 'ml-64' : 'ml-16'
+        className={`flex-1 flex flex-col min-w-0 transition-all duration-300 ml-0 ${
+          sidebarOpen ? 'lg:ml-64' : 'lg:ml-16'
         }`}
       >
-        <AdminHeader />
-        <main className="flex-1 p-6 md:p-8 overflow-auto bg-[#f9f9fb]">{children}</main>
+        <AdminHeader onOpenMobileMenu={() => setMobileMenuOpen(true)} />
+        <main className="flex-1 p-3.5 sm:p-6 md:p-8 overflow-x-hidden bg-[#f9f9fb]">{children}</main>
       </div>
     </div>
   );
