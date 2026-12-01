@@ -31,7 +31,7 @@ const AISessionSchema = new Schema<IAISession>(
     messages: [
       {
         role: { type: String, enum: ['user', 'assistant'], required: true },
-        content: { type: String, required: true },
+        content: { type: String, default: '' },
         timestamp: { type: Date, default: Date.now },
         actionsTaken: [{ type: String }],
         intent: { type: String },

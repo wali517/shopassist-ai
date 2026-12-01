@@ -231,7 +231,11 @@ export async function POST(request: NextRequest) {
 
     aiSession.messages.push({
       role: 'assistant',
-      content: result.reply,
+      content:
+        result.reply ||
+        (result.orderData
+          ? `Order ${result.orderData.orderNumber} (${result.orderData.status})`
+          : ''),
       timestamp: new Date(),
       actionsTaken: result.actionsTaken,
       intent: result.intent,
