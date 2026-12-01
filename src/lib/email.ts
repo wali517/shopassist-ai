@@ -359,7 +359,7 @@ export async function sendReturnEmail(params: {
       <div class="box">
         <p style="margin:0 0 6px;"><strong>Return Reference:</strong> ${escapeHtml(params.returnNumber)}</p>
         <p style="margin:0 0 6px;"><strong>Order Number:</strong> ${escapeHtml(params.orderNumber)}</p>
-        <p style="margin:0 0 6px;"><strong>Status:</strong> ${escapeHtml(params.status === 'refunded' ? 'REFUND COMPLETE' : params.status === 'rejected' ? 'REJECT' : params.status.toUpperCase())}</p>
+        <p style="margin:0 0 6px;"><strong>Status:</strong> ${escapeHtml(params.status === 'refunded' ? 'REFUNDED' : params.status === 'rejected' ? 'REJECT' : params.status === 'approved' ? 'APPROVED' : params.status.toUpperCase())}</p>
         <p style="margin:0 0 6px;"><strong>Refund Amount:</strong> Rs. ${params.refundAmount.toLocaleString()}</p>
         ${params.adminNote ? `<div class="reply-box"><strong>Admin Response:</strong><br/>${escapeHtml(params.adminNote)}</div>` : ''}
       </div>

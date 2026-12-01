@@ -943,12 +943,14 @@ async function createReturnWorkflow(params: {
     if (existingRet) {
       const retStatusLabel =
         existingRet.status === 'refunded'
-          ? 'Refund Complete'
+          ? 'Refunded'
           : existingRet.status === 'rejected'
             ? 'Reject'
-            : existingRet.status === 'pending'
-              ? 'Pending Admin Approval'
-              : existingRet.status.toUpperCase();
+            : existingRet.status === 'approved'
+              ? 'Approved'
+              : existingRet.status === 'pending'
+                ? 'Pending Admin Approval'
+                : existingRet.status.toUpperCase();
       return {
         eligible: true,
         reasonMessage: `A return & refund request (**${existingRet.returnNumber}**) is already active for order **${order.orderNumber}**.\n\n**Status:** ${retStatusLabel} · **Refund Amount:** Rs. ${existingRet.refundAmount.toLocaleString()} · **Payment:** \`${order.paymentStatus}\``,
@@ -2110,16 +2112,6 @@ export async function processAIChat(params: {
     }
 
     const summary = formatOrderSummary(order);
-    const latestReturn = await Return.findOne({ order: order._id }).sort({ createdAt: -1 }).lean();
-    const returnStatusText = latestReturn
-      ? latestReturn.status === 'refunded'
-        ? 'Refund Complete'
-        : latestReturn.status === 'rejected'
-          ? 'Reject'
-          : latestReturn.status === 'pending'
-            ? 'Pending Admin Approval'
-            : latestReturn.status.toUpperCase()
-      : '';
     actionsTaken.push(`track_order:${order.orderNumber}`);
     sources.push({
       type: 'order',
@@ -2127,77 +2119,16 @@ export async function processAIChat(params: {
       url: `/track-order?order=${order.orderNumber}`,
     });
 
-    const itemsSummary = summary.items
-      .map(
-        (it) =>
-          `${it.name}${it.size ? ` (${it.size})` : ''} × ${it.quantity} — Rs. ${(it.price * it.quantity).toLocaleString()}`
-      )
-      .join(', ');
-
     let reply = '';
     if (summary.paymentStatus === 'failed') {
       const declineNote =
         [...(order.statusHistory || [])].reverse().find((h) => /declined|failed/i.test(h.note || ''))?.note ||
         'Payment was declined or not completed.';
-      reply =
-        `Status for Order **${summary.orderNumber}** (Ordered: ${summary.orderDate}):\n\n` +
-        `**Order Status:** ${summary.status.toUpperCase()} · **Payment Status:** PAYMENT FAILED\n` +
-        `**Items:** ${itemsSummary} (**Total:** Rs. ${summary.total.toLocaleString()})\n` +
-        `**Details:** ${declineNote}\n\n` +
-        `No charge was captured. You can place a new checkout order or speak with support for assistance.`;
-    } else if (summary.status === 'cancelled') {
-      reply =
-        `Order **${summary.orderNumber}** (Ordered: ${summary.orderDate}) is **CANCELLED**.\n\n` +
-        `**Payment Status:** ${summary.paymentStatus.toUpperCase()}${
-          summary.paymentStatus === 'refunded'
-            ? ` · **Refund Amount:** Rs. ${(summary.refundAmount || summary.total).toLocaleString()}`
-            : ''
-        }${latestReturn ? ` · **Refund Status:** ${returnStatusText}` : ''}\n` +
-        `**Items:** ${itemsSummary} (**Total:** Rs. ${summary.total.toLocaleString()})`;
-    } else if (summary.status === 'refunded') {
-      reply =
-        `Order **${summary.orderNumber}** (Ordered: ${summary.orderDate}) has been **REFUNDED**.\n\n` +
-        `**Payment Status:** ${summary.paymentStatus.toUpperCase()} · **Refund Amount:** Rs. ${(
-          summary.refundAmount ||
-          latestReturn?.refundAmount ||
-          summary.total
-        ).toLocaleString()}${latestReturn ? ` · **Refund Status:** ${returnStatusText}` : ''}\n` +
-        `**Items:** ${itemsSummary} (**Total:** Rs. ${summary.total.toLocaleString()})`;
-    } else if (summary.status === 'return_requested') {
-      reply =
-        `Order **${summary.orderNumber}** (Ordered: ${summary.orderDate}) has an active **RETURN REQUESTED**.\n\n` +
-        `**Payment Status:** ${summary.paymentStatus.toUpperCase()}${
-          latestReturn
-            ? ` · **Return:** ${latestReturn.returnNumber} (${returnStatusText}) · **Refund Amount:** Rs. ${latestReturn.refundAmount.toLocaleString()}`
-            : ''
-        }\n` +
-        `**Items:** ${itemsSummary} (**Total:** Rs. ${summary.total.toLocaleString()})\n` +
-        `**Courier & Tracking:** ${summary.carrier || 'TCS Express'} (${summary.trackingNumber || 'N/A'})`;
+      reply = `${declineNote} No charge was captured.`;
     } else if (summary.isDelayed) {
       reply =
-        `Status for Order **${summary.orderNumber}** (Ordered: ${summary.orderDate}):\n\n` +
-        `**Order & Delivery Status:** ${summary.status.toUpperCase()} — **Transit Delay** (Payment: ${summary.paymentStatus.toUpperCase()})\n` +
-        `**Items:** ${itemsSummary} (**Total:** Rs. ${summary.total.toLocaleString()})\n` +
-        `**Courier & Tracking:** ${summary.carrier || 'TCS Express'} (${summary.trackingNumber || 'Pending'})\n` +
-        `**Expected Delivery Date:** ${summary.estimatedDelivery || 'Delayed'}\n\n` +
         `${order.notes ? `**Delay Reason:** ${order.notes}\n\n` : ''}` +
-        `Next steps: Would you like me to **escalate this to our support team** for priority courier follow-up, or help arrange a return once delivered?`;
-    } else if (summary.status === 'delivered') {
-      reply =
-        `Order **${summary.orderNumber}** (Ordered: ${summary.orderDate}) was **DELIVERED**${
-          order.deliveredAt ? ` on ${new Date(order.deliveredAt).toDateString()}` : ''
-        }.\n\n` +
-        `**Payment Status:** ${summary.paymentStatus.toUpperCase()}\n` +
-        `**Items:** ${itemsSummary} (**Total:** Rs. ${summary.total.toLocaleString()})\n` +
-        `**Courier & Tracking:** ${summary.carrier || 'TCS Express'} (${summary.trackingNumber || 'N/A'})\n\n` +
-        `Eligible items may be returned or exchanged within **${returnWindowDays} days** of delivery.`;
-    } else {
-      reply =
-        `Tracking details for Order **${summary.orderNumber}** (Ordered: ${summary.orderDate}):\n\n` +
-        `**Order Status:** ${summary.status.toUpperCase()} · **Payment:** ${summary.paymentStatus.toUpperCase()}\n` +
-        `**Items:** ${itemsSummary} (**Total:** Rs. ${summary.total.toLocaleString()})\n` +
-        `**Courier & Tracking:** ${summary.carrier || 'TCS Express'} (${summary.trackingNumber || 'Pending assignment'})\n` +
-        `**Expected Delivery Date:** ${summary.estimatedDelivery || '3–5 working days'}`;
+        `Would you like me to **escalate this to our support team** for priority courier follow-up?`;
     }
 
     return {
@@ -2337,12 +2268,14 @@ export async function processAIChat(params: {
       const latestRet = await Return.findOne({ order: orderForPayment._id }).sort({ createdAt: -1 }).lean();
       const retLabel = latestRet
         ? latestRet.status === 'refunded'
-          ? 'Refund Complete'
+          ? 'Refunded'
           : latestRet.status === 'rejected'
             ? 'Reject'
-            : latestRet.status === 'pending'
-              ? 'Pending Admin Approval'
-              : latestRet.status.toUpperCase()
+            : latestRet.status === 'approved'
+              ? 'Approved'
+              : latestRet.status === 'pending'
+                ? 'Pending Admin Approval'
+                : latestRet.status.toUpperCase()
         : null;
       infoSections.push(
         `**Payment & Refund Status for Order ${orderForPayment.orderNumber}:**\n• **Order Status:** ${orderForPayment.status.toUpperCase()}\n• **Payment Status:** ${orderForPayment.paymentStatus.toUpperCase()}\n• **Order Total:** Rs. ${orderForPayment.total.toLocaleString()}${

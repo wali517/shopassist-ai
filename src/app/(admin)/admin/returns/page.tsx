@@ -8,8 +8,9 @@ import { SkeletonBox } from '@/components/ui/Skeletons';
 import toast from 'react-hot-toast';
 
 function formatReturnStatus(status: string): string {
-  if (status === 'refunded') return 'Refund Complete';
+  if (status === 'refunded') return 'Refunded';
   if (status === 'rejected') return 'Reject';
+  if (status === 'approved') return 'Approved';
   return status;
 }
 

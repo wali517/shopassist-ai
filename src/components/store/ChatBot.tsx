@@ -281,11 +281,15 @@ export default function ChatBot() {
                       : 'bg-[#f6f6f8] text-[#222222] border border-[#e5e5e5] rounded-bl-sm'
                   }`}
                 >
-                  <FormattedMessage content={m.content} darkBg={m.role === 'user'} />
+                  {m.content.trim() && (
+                    <FormattedMessage content={m.content} darkBg={m.role === 'user'} />
+                  )}
 
                   {/* Order Card */}
                   {m.orderData && (
-                    <div className="mt-3 bg-white border border-gray-200 rounded-xl p-3 text-xs space-y-1.5">
+                    <div
+                      className={`${m.content.trim() ? 'mt-3 ' : ''}bg-white border border-gray-200 rounded-xl p-3 text-xs space-y-1.5`}
+                    >
                       <div className="flex items-center justify-between">
                         <span className="font-bold flex items-center gap-1.5 text-black">
                           <Package size={13} /> {m.orderData.orderNumber}
@@ -313,22 +317,26 @@ export default function ChatBot() {
                       {m.orderData.items?.length > 0 && (
                         <div className="text-gray-600 border-t border-gray-100 pt-1.5 space-y-0.5">
                           {m.orderData.items.map((it, idx) => (
-                            <p key={idx} className="truncate">
+                            <p key={idx} className="leading-snug">
                               • {it.name} {it.size ? `(${it.size})` : ''} × {it.quantity} —{' '}
-                              <strong className="text-black">
+                              <strong className="text-black whitespace-nowrap">
                                 Rs. {(it.price * it.quantity).toLocaleString()}
                               </strong>
                             </p>
                           ))}
                         </div>
                       )}
-                      <p className="text-gray-600">
-                        Courier: <strong className="text-black">{m.orderData.carrier || 'TCS Express'}</strong> ·{' '}
-                        <strong className="text-black">{m.orderData.trackingNumber || 'Pending'}</strong>
-                      </p>
-                      <p className="text-gray-600">
-                        Expected Delivery: <strong className="text-black">{m.orderData.estimatedDelivery || '3-5 days'}</strong>
-                      </p>
+                      {!['cancelled', 'refunded'].includes(m.orderData.status) && (
+                        <>
+                          <p className="text-gray-600">
+                            Courier: <strong className="text-black">{m.orderData.carrier || 'TCS Express'}</strong> ·{' '}
+                            <strong className="text-black">{m.orderData.trackingNumber || 'Pending'}</strong>
+                          </p>
+                          <p className="text-gray-600">
+                            Expected Delivery: <strong className="text-black">{m.orderData.estimatedDelivery || '3-5 days'}</strong>
+                          </p>
+                        </>
+                      )}
                       <Link
                         href={`/track-order?order=${m.orderData.orderNumber}`}
                         onClick={() => setIsOpen(false)}
@@ -372,12 +380,14 @@ export default function ChatBot() {
                           }
                         >
                           {m.returnData.status === 'refunded'
-                            ? 'Refund Complete'
+                            ? 'Refunded'
                             : m.returnData.status === 'rejected'
                               ? 'Reject'
-                              : m.returnData.status === 'pending'
-                                ? 'Awaiting Admin Approval'
-                                : m.returnData.status}
+                              : m.returnData.status === 'approved'
+                                ? 'Approved'
+                                : m.returnData.status === 'pending'
+                                  ? 'Awaiting Admin Approval'
+                                  : m.returnData.status}
                         </strong>
                       </p>
                       <p className="text-gray-600">
