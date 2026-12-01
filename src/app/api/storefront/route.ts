@@ -50,6 +50,7 @@ export async function PUT(request: NextRequest) {
       'chatbotQuickActions',
       'categoryQuickLinks',
       'sizeChart',
+      'filterOptions',
     ];
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

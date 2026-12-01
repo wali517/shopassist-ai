@@ -68,9 +68,13 @@ export async function POST(request: NextRequest) {
       orderNumber = generateOrderNumber();
     }
 
+    const isCustomerSession =
+      Boolean(session?.user?.id) &&
+      (session?.user as { role?: string } | undefined)?.role !== 'admin';
+
     const order = await Order.create({
       orderNumber,
-      user: session?.user?.id || undefined,
+      user: isCustomerSession ? session?.user?.id : undefined,
       guestEmail: shippingAddress.email.toLowerCase(),
       guestName: shippingAddress.name,
       items: orderItems,

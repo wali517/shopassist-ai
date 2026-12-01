@@ -27,6 +27,7 @@ export default function CategoryClient({
     };
 
   const quickLinks = storefront?.categoryQuickLinks || [];
+  const sortOptions = storefront?.filterOptions?.sortOptions || [];
 
   const [products, setProducts] = useState<StoreProductCardData[]>(initialProducts);
   const [sort, setSort] = useState('createdAt_desc');
@@ -141,11 +142,11 @@ export default function CategoryClient({
               onChange={(e) => setSort(e.target.value)}
               className="h-9 px-2 text-[12px] font-medium uppercase tracking-wider text-black bg-white outline-none cursor-pointer"
             >
-              <option value="createdAt_desc">Newest</option>
-              <option value="bestselling">Best Sellers</option>
-              <option value="price_desc">Price High to Low</option>
-              <option value="price_asc">Price Low to High</option>
-              <option value="name_asc">Name: A–Z</option>
+              {sortOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
         </div>

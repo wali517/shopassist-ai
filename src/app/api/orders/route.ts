@@ -135,11 +135,15 @@ export async function POST(request: NextRequest) {
 
     const estimatedDelivery = addDays(new Date(), 5);
     const trackingNumber = `TCS-PK-${Math.floor(1000000 + Math.random() * 9000000)}`;
-    const customerEmail = shippingAddress.email || session?.user?.email || '';
+    const isCustomerSession =
+      Boolean(session?.user?.id) &&
+      (session?.user as { role?: string } | undefined)?.role !== 'admin';
+    const customerEmail =
+      shippingAddress.email || (isCustomerSession ? session?.user?.email || '' : '');
 
     const order = await Order.create({
       orderNumber,
-      user: session?.user?.id || undefined,
+      user: isCustomerSession ? session?.user?.id : undefined,
       guestEmail: customerEmail || undefined,
       guestName: shippingAddress.name,
       items: orderItems,

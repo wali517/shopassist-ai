@@ -4,7 +4,7 @@ import Return from '@/lib/models/Return';
 import Order from '@/lib/models/Order';
 import { getAdminFromRequest } from '@/lib/adminAuth';
 import { sendReturnEmail } from '@/lib/email';
-import { refundOrderPayment } from '@/lib/orderLifecycle';
+import { cancelAndRefundOrder, refundOrderPayment } from '@/lib/orderLifecycle';
 
 export async function GET(
   request: NextRequest,
@@ -50,32 +50,75 @@ export async function PUT(
 
     if (adminNote !== undefined) ret.adminNote = adminNote;
 
-    if (status === 'refunded' || refundStatus === 'completed') {
-      if (order) {
+    const isCancellationReq =
+      order && ['pending', 'confirmed'].includes(order.status) && /cancel/i.test(ret.reason || '');
+    const isStripePaid =
+      Boolean(order) &&
+      order!.paymentMethod === 'stripe' &&
+      order!.paymentStatus === 'paid' &&
+      Boolean(order!.stripePaymentIntentId?.startsWith('pi_'));
+
+    const shouldAutoStripeRefund =
+      status === 'refunded' ||
+      refundStatus === 'completed' ||
+      (status === 'approved' && isStripePaid) ||
+      (status === 'approved' && isCancellationReq);
+
+    if (shouldAutoStripeRefund) {
+      if (order && isCancellationReq && ['pending', 'confirmed'].includes(order.status)) {
+        const cancelRes = await cancelAndRefundOrder({
+          order,
+          actor: 'admin',
+          reason: adminNote || ret.reason || `Approved cancellation ${ret.returnNumber}`,
+          sendEmail: false,
+        });
+        ret.refundReference = cancelRes.refundReference || ret.refundReference;
+        ret.status = cancelRes.refunded ? 'refunded' : 'approved';
+        ret.refundStatus = cancelRes.refunded ? 'completed' : 'initiated';
+        ret.statusHistory.push({
+          status: ret.status,
+          timestamp: new Date(),
+          note: cancelRes.refunded
+            ? adminNote || `Admin approved cancellation & Stripe refund (${ret.refundReference})`
+            : adminNote || `Admin approved cancellation for ${order.orderNumber}`,
+        });
+      } else if (order) {
         const refundRes = await refundOrderPayment({
           order,
           actor: 'admin',
-          amountPKR: ret.refundAmount,
-          note: adminNote || `Stripe refund completed for Return ${ret.returnNumber}`,
+          amountPKR: ret.refundAmount || order.total,
+          note: adminNote || `Stripe refund approved by Admin for Return ${ret.returnNumber}`,
         });
         ret.refundReference = refundRes.refundReference || ret.refundReference;
-      } else if (!ret.refundReference) {
-        ret.refundReference = `REF-${Date.now().toString().slice(-6)}`;
+        if (!ret.refundReference && (status === 'refunded' || refundStatus === 'completed')) {
+          ret.refundReference = `REF-${Date.now().toString().slice(-6)}`;
+        }
+        ret.status = 'refunded';
+        ret.refundStatus = 'completed';
+        ret.statusHistory.push({
+          status: 'refunded',
+          timestamp: new Date(),
+          note: adminNote || `Admin approved & Stripe refund completed (${ret.refundReference || 'processed'})`,
+        });
+      } else {
+        if (!ret.refundReference) {
+          ret.refundReference = `REF-${Date.now().toString().slice(-6)}`;
+        }
+        ret.status = 'refunded';
+        ret.refundStatus = 'completed';
+        ret.statusHistory.push({
+          status: 'refunded',
+          timestamp: new Date(),
+          note: adminNote || `Refund completed (${ret.refundReference})`,
+        });
       }
-      ret.status = 'refunded';
-      ret.refundStatus = 'completed';
-      ret.statusHistory.push({
-        status: 'refunded',
-        timestamp: new Date(),
-        note: adminNote || `Stripe refund completed (${ret.refundReference || 'processed'})`,
-      });
     } else if (status === 'rejected') {
       ret.status = 'rejected';
       ret.refundStatus = refundStatus || 'failed';
       ret.statusHistory.push({
         status: 'rejected',
         timestamp: new Date(),
-        note: adminNote || 'Return request rejected by Admin',
+        note: adminNote || 'Return request rejected by Admin (no refund issued)',
       });
       if (order && order.status === 'return_requested') {
         order.status = 'delivered';

@@ -110,6 +110,10 @@ function wrapEmailHtml(params: {
   </html>`;
 }
 
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function sendStoreEmail(params: {
   to: string;
   subject: string;
@@ -136,30 +140,38 @@ export async function sendStoreEmail(params: {
   if (!isRealRecipient(params.to)) {
     errorMsg = 'Skipped delivery for placeholder recipient address';
   } else if (cfg.isReady) {
-    try {
-      const transporter = nodemailer.createTransport({
-        host: cfg.smtpHost,
-        port: cfg.smtpPort,
-        secure: cfg.smtpPort === 465,
-        auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
-      });
+    const transporter = nodemailer.createTransport({
+      host: cfg.smtpHost,
+      port: cfg.smtpPort,
+      secure: cfg.smtpPort === 465,
+      auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
+    });
 
-      const fromAddress = cfg.smtpHost.toLowerCase().includes('gmail')
-        ? `"${cfg.storeName}" <${cfg.smtpUser}>`
-        : `"${cfg.storeName}" <${cfg.smtpFrom}>`;
+    const fromAddress = cfg.smtpHost.toLowerCase().includes('gmail')
+      ? `"${cfg.storeName}" <${cfg.smtpUser}>`
+      : `"${cfg.storeName}" <${cfg.smtpFrom}>`;
 
-      await transporter.sendMail({
-        from: fromAddress,
-        replyTo: cfg.smtpFrom,
-        to: params.to.trim(),
-        subject: params.subject,
-        html,
-      });
-      status = 'sent';
-    } catch (err) {
-      status = 'failed';
-      errorMsg = err instanceof Error ? err.message : 'SMTP delivery failed';
-      console.error('Nodemailer sendMail error:', errorMsg);
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await transporter.sendMail({
+          from: fromAddress,
+          replyTo: cfg.smtpFrom,
+          to: params.to.trim(),
+          subject: params.subject,
+          html,
+        });
+        status = 'sent';
+        errorMsg = undefined;
+        break;
+      } catch (err) {
+        status = 'failed';
+        errorMsg = err instanceof Error ? err.message : 'SMTP delivery failed';
+        console.error(`SMTP attempt ${attempt}/${maxAttempts} failed:`, errorMsg);
+        if (attempt < maxAttempts) {
+          await sleep(attempt * 1200);
+        }
+      }
     }
   } else {
     errorMsg = 'SMTP requires both SMTP User (EMAIL_USER) and SMTP Pass Key (EMAIL_PASS)';

@@ -521,6 +521,22 @@ const BOOTSTRAP_STORE_CONTENT = {
     { size: 'L', chest: '22"', shoulder: '16"', length: '39"' },
     { size: 'XL', chest: '23.5"', shoulder: '16.75"', length: '40"' },
   ],
+  filterOptions: {
+    sizes: ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'Unstitched 3PC', '100ml'],
+    colors: ['Black', 'Maroon', 'Beige', 'Pink', 'Blue', 'Brown', 'Teal', 'Red', 'Ivory'],
+    pricePresets: [
+      { label: 'Under Rs. 5,000', min: '', max: '5000' },
+      { label: 'Rs. 5k – 10k', min: '5000', max: '10000' },
+      { label: 'Rs. 10k+', min: '10000', max: '' },
+    ],
+    sortOptions: [
+      { value: 'createdAt_desc', label: 'Newest' },
+      { value: 'bestselling', label: 'Best Sellers' },
+      { value: 'price_desc', label: 'Price High to Low' },
+      { value: 'price_asc', label: 'Price Low to High' },
+      { value: 'name_asc', label: 'Name: A–Z' },
+    ],
+  },
 };
 
 function buildInitialProducts(categoryDocs: Record<string, { _id: mongoose.Types.ObjectId }>) {
@@ -1293,6 +1309,16 @@ export async function seedDatabase(force = false): Promise<{ seeded: boolean }> 
       }
       if (!Array.isArray(existingContent.sizeChart) || existingContent.sizeChart.length === 0) {
         existingContent.sizeChart = BOOTSTRAP_STORE_CONTENT.sizeChart;
+        dirty = true;
+      }
+      if (
+        !existingContent.filterOptions ||
+        !Array.isArray(existingContent.filterOptions.sizes) ||
+        existingContent.filterOptions.sizes.length === 0 ||
+        !Array.isArray(existingContent.filterOptions.sortOptions) ||
+        existingContent.filterOptions.sortOptions.length === 0
+      ) {
+        existingContent.filterOptions = BOOTSTRAP_STORE_CONTENT.filterOptions;
         dirty = true;
       }
       if (Array.isArray(existingContent.newInCards)) {

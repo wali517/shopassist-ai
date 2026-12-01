@@ -37,7 +37,8 @@ export default function ProductsClient({
   initialQuery,
 }: ProductsClientProps) {
   const router = useRouter();
-  const { categories: liveCategories } = useStoreData();
+  const { categories: liveCategories, storefront } = useStoreData();
+  const sortOptions = storefront?.filterOptions?.sortOptions || [];
 
   const [products, setProducts] = useState<StoreProductCardData[]>(initialProducts);
   const [total, setTotal] = useState(initialTotal);
@@ -175,11 +176,11 @@ export default function ProductsClient({
               }}
               className="h-9 px-2 text-[12px] font-medium uppercase tracking-wider text-black bg-white outline-none cursor-pointer"
             >
-              <option value="createdAt_desc">Newest</option>
-              <option value="bestselling">Best Sellers</option>
-              <option value="price_desc">Price High to Low</option>
-              <option value="price_asc">Price Low to High</option>
-              <option value="name_asc">Name: A–Z</option>
+              {sortOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
         </div>

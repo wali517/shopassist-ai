@@ -17,6 +17,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import SafeImage from '@/components/ui/SafeImage';
+import FormattedMessage from '@/components/ui/FormattedMessage';
 import { useStoreData } from '@/components/providers/Providers';
 import { notifyStoreSync } from '@/lib/sync';
 import { getTabSession } from '@/lib/tabAuth';
@@ -274,19 +275,13 @@ export default function ChatBot() {
             {messages.map((m) => (
               <div key={m.id} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
                 <div
-                  className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed whitespace-pre-line ${
+                  className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
                     m.role === 'user'
                       ? 'bg-[#222222] text-white rounded-br-sm'
                       : 'bg-[#f6f6f8] text-[#222222] border border-[#e5e5e5] rounded-bl-sm'
                   }`}
                 >
-                  {m.content.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
-                    part.startsWith('**') && part.endsWith('**') ? (
-                      <strong key={i}>{part.slice(2, -2)}</strong>
-                    ) : (
-                      <React.Fragment key={i}>{part}</React.Fragment>
-                    )
-                  )}
+                  <FormattedMessage content={m.content} darkBg={m.role === 'user'} />
 
                   {/* Order Card */}
                   {m.orderData && (
@@ -344,18 +339,38 @@ export default function ChatBot() {
 
                   {/* Return Confirmation Card */}
                   {m.returnData && (
-                    <div className="mt-3 bg-white border border-emerald-200 rounded-xl p-3 text-xs space-y-1">
+                    <div
+                      className={`mt-3 bg-white border rounded-xl p-3 text-xs space-y-1 ${
+                        m.returnData.status === 'pending' ? 'border-amber-200' : 'border-emerald-200'
+                      }`}
+                    >
                       <div className="flex items-center justify-between">
-                        <span className="font-bold flex items-center gap-1.5 text-emerald-800">
+                        <span
+                          className={`font-bold flex items-center gap-1.5 ${
+                            m.returnData.status === 'pending' ? 'text-amber-800' : 'text-emerald-800'
+                          }`}
+                        >
                           <RotateCcw size={13} /> {m.returnData.returnNumber}
                         </span>
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold uppercase">
-                          {m.returnData.status}
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            m.returnData.status === 'pending'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          {m.returnData.status === 'pending' ? 'Pending Approval' : m.returnData.status}
                         </span>
                       </div>
-                      <p className="text-gray-600">
-                        Refund Ref: <strong className="text-black">{m.returnData.refundReference}</strong>
-                      </p>
+                      {m.returnData.refundReference ? (
+                        <p className="text-gray-600">
+                          Refund Ref: <strong className="text-black">{m.returnData.refundReference}</strong>
+                        </p>
+                      ) : (
+                        <p className="text-gray-600">
+                          Refund Status: <strong className="text-amber-800">Awaiting Admin Approval</strong>
+                        </p>
+                      )}
                       <p className="text-gray-600">
                         Amount: <strong className="text-black">Rs. {m.returnData.refundAmount.toLocaleString()}</strong>
                       </p>

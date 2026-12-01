@@ -9,7 +9,6 @@ import StoreSettings from '@/lib/models/StoreSettings';
 import StoreContent from '@/lib/models/StoreContent';
 import { matchPoliciesFromDB, getPoliciesFromDB, PolicyDocument } from '@/lib/policies';
 import { sendOrderTrackingEmail, sendReturnEmail, sendStoreEmail } from '@/lib/email';
-import { cancelAndRefundOrder, refundOrderPayment } from '@/lib/orderLifecycle';
 
 export interface AIProductCard {
   id: string;
@@ -140,8 +139,6 @@ const STOPWORDS = new Set([
   'for',
   'from',
   'get',
-  'gift',
-  'gifts',
   'give',
   'good',
   'have',
@@ -181,8 +178,6 @@ const STOPWORDS = new Set([
   'need',
   'new',
   'nice',
-  'occasion',
-  'occasions',
   'of',
   'offer',
   'offers',
@@ -209,7 +204,6 @@ const STOPWORDS = new Set([
   'sale',
   'sell',
   'shop',
-  'should',
   'show',
   'similar',
   'site',
@@ -241,8 +235,6 @@ const STOPWORDS = new Set([
   'types',
   'under',
   'want',
-  'wear',
-  'wearing',
   'website',
   'what',
   'whats',
@@ -484,6 +476,11 @@ function normalizeUserTypos(text: string): string {
 function extractOrderNumber(text: string): string | null {
   const match = text.toUpperCase().match(/\bSA-\d{4}-[A-Z0-9]{3,8}\b|\bSA-[A-Z0-9]{4,}-\w+\b/);
   return match ? match[0] : null;
+}
+
+function extractEmailAddress(text: string): string | null {
+  const match = text.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/);
+  return match ? match[0].toLowerCase() : null;
 }
 
 function extractBudget(text: string): { max?: number; min?: number } {
@@ -760,9 +757,7 @@ function searchCatalogProducts(
       ]
       : []
   );
-  const searchTokens = rawTokens
-    .filter((t) => !catTokens.has(t))
-    .flatMap((t) => (t === 'wedding' ? ['velvet', 'festive'] : t === 'party' ? ['velvet', 'embroidered'] : [t]));
+  const searchTokens = rawTokens.filter((t) => !catTokens.has(t));
 
   // Score every candidate in pool dynamically against real catalog fields using exact whole-word plural matching
   const scored = pool.map((p) => {
@@ -801,6 +796,19 @@ function searchCatalogProducts(
       } else if (wordRe.test(descHaystack)) {
         score += 3;
         matchedTokenCount++;
+      } else if (
+        (/\b(wedding|party|eid|ceremony|occasion)\b/i.test(tok) &&
+          /\b(festive|embroidered|velvet|peshwas|dobby|khaddar)\b/i.test(primaryHaystack + ' ' + descHaystack)) ||
+        (/\b(office|work|college|university)\b/i.test(tok) &&
+          /\b(shirt|blazer|cambric|bedford|sweater)\b/i.test(primaryHaystack + ' ' + descHaystack)) ||
+        (/\b(gift|present)\b/i.test(tok) &&
+          /\b(fragrance|perfume|mist|shawl|velvet)\b/i.test(primaryHaystack + ' ' + descHaystack)) ||
+        (/\b(cold|cozy)\b/i.test(tok) &&
+          /\b(winter|khaddar|velvet|sweater|cardigan|coat)\b/i.test(primaryHaystack + ' ' + descHaystack))
+      ) {
+        score += 6;
+        matchedTokenCount++;
+        primaryMatchCount++;
       }
     }
 
@@ -832,7 +840,8 @@ function searchCatalogProducts(
       'winter', 'summer', 'festive', 'formal', 'casual', 'warm', 'soft', 'modern',
       'classic', 'daily', 'evening', 'everyday', 'elegant', 'cropped', 'oversized', 'printed',
       'embroidered', 'structured', 'tailored', 'flared', 'asymmetrical', 'regular', 'slim',
-      'wedding', 'party', 'eid', 'dinner', 'office', 'university',
+      'wedding', 'party', 'eid', 'occasion', 'ceremony', 'gift', 'present', 'office', 'work',
+      'college', 'university', 'cozy', 'cold', 'date', 'dinner', 'brunch',
     ]);
 
     const unmatchedCoreNouns = searchTokens.filter((tok) => {
@@ -968,39 +977,17 @@ async function createReturnWorkflow(params: {
   }
 
   const returnNumber = `RET-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
-  let refundReference = `REF-${Date.now().toString().slice(-6)}`;
-  let returnStatus: 'approved' | 'refunded' = 'approved';
-  let refundStatus: 'initiated' | 'completed' = 'initiated';
-  let isLiveStripeRefund = false;
+  const returnStatus = 'pending' as const;
+  const refundStatus = 'pending' as const;
 
-  if (
-    order.paymentMethod === 'stripe' &&
-    order.paymentStatus === 'paid' &&
-    order.stripePaymentIntentId?.startsWith('pi_')
-  ) {
-    const stripeRes = await refundOrderPayment({
-      order,
-      actor: 'ai',
-      amountPKR: order.total,
-      note: `AI Return ${returnNumber} & automatic Stripe refund`,
-    });
-    if (stripeRes.refunded && stripeRes.refundReference) {
-      refundReference = stripeRes.refundReference;
-      returnStatus = 'refunded';
-      refundStatus = 'completed';
-      isLiveStripeRefund = true;
-    }
-  } else {
-    order.status = 'return_requested';
-    order.refundReference = refundReference;
-    order.refundAmount = order.total;
-    order.statusHistory.push({
-      status: 'return_requested',
-      timestamp: new Date(),
-      note: `Return ${returnNumber} & Refund ${refundReference} initiated via AI Support`,
-    });
-    await order.save();
-  }
+  order.status = 'return_requested';
+  order.refundAmount = order.total;
+  order.statusHistory.push({
+    status: 'return_requested',
+    timestamp: new Date(),
+    note: `Return & refund request ${returnNumber} submitted via AI Support (pending admin approval)`,
+  });
+  await order.save();
 
   const createdReturn = await Return.create({
     returnNumber,
@@ -1019,21 +1006,17 @@ async function createReturnWorkflow(params: {
       condition: 'unopened',
     })),
     reason: params.reason || 'Requested via Store Assistant',
-    description: `AI-initiated return & refund workflow for delivered order (${daysSinceDelivery} days since delivery).`,
+    description: `AI-submitted return & refund request for delivered order (${daysSinceDelivery} days since delivery) — awaiting admin approval.`,
     status: returnStatus,
     refundAmount: order.total,
     refundStatus,
-    refundReference,
     refundMethod: order.paymentMethod || 'stripe',
     initiatedByAI: true,
     statusHistory: [
-      { status: 'pending', timestamp: new Date(), note: 'Return request created by AI Support' },
       {
-        status: returnStatus,
+        status: 'pending',
         timestamp: new Date(),
-        note: isLiveStripeRefund
-          ? `Stripe refund completed (${refundReference}) by AI Support`
-          : `Auto-approved (delivered ${daysSinceDelivery}d ago <= ${params.returnWindowDays}d policy)`,
+        note: 'Return & refund request created by AI Support (awaiting admin approval)',
       },
     ],
   });
@@ -1043,7 +1026,7 @@ async function createReturnWorkflow(params: {
     user: order.user || params.userId,
     guestEmail: order.guestEmail || order.shippingAddress.email || 'guest@shopassistai.com',
     guestName: order.shippingAddress.name,
-    subject: `Return ${isLiveStripeRefund ? 'Refunded via Stripe' : 'Initiated'} — ${returnNumber} (${order.orderNumber})`,
+    subject: `Return & Refund Request (Pending Admin Approval) — ${returnNumber} (${order.orderNumber})`,
     category: 'return',
     status: 'open',
     priority: 'medium',
@@ -1052,7 +1035,7 @@ async function createReturnWorkflow(params: {
     messages: [
       {
         sender: 'ai',
-        content: `Automated return ${returnNumber} created for Rs. ${order.total.toLocaleString()}. Refund reference: ${refundReference}.`,
+        content: `Return & refund request ${returnNumber} for Rs. ${order.total.toLocaleString()} submitted via AI Support. Pending Admin approval before ${order.paymentMethod === 'stripe' ? 'Stripe refund is issued' : 'refund is processed'}.`,
         timestamp: new Date(),
       },
     ],
@@ -1065,7 +1048,6 @@ async function createReturnWorkflow(params: {
       customerName: order.shippingAddress.name,
       orderNumber: order.orderNumber,
       returnNumber,
-      refundReference,
       refundAmount: order.total,
       status: returnStatus,
     });
@@ -1073,13 +1055,12 @@ async function createReturnWorkflow(params: {
 
   return {
     eligible: true,
-    reasonMessage: `I've verified that order **${order.orderNumber}** was delivered ${daysSinceDelivery} days ago (within ${params.storeName}'s ${params.returnWindowDays}-day return policy) and is **eligible**.\n\n**Return Created:** ${returnNumber}\n**Refund Reference:** ${refundReference} (Rs. ${order.total.toLocaleString()})\n**Order Status:** \`${order.status}\` · **Payment:** \`${order.paymentStatus}\``,
+    reasonMessage: `I've verified that order **${order.orderNumber}** was delivered ${daysSinceDelivery} days ago (within ${params.storeName}'s ${params.returnWindowDays}-day return policy) and submitted your request for **Admin approval**.\n\n**Return Request:** ${returnNumber} (**Pending Admin Approval**)\n**Refund Amount:** Rs. ${order.total.toLocaleString()} (${order.paymentMethod === 'stripe' && order.paymentStatus === 'paid' ? 'Stripe refund will be issued automatically once approved by Admin' : 'Will be processed once approved by Admin'})\n**Order Status:** \`${order.status}\` · **Payment:** \`${order.paymentStatus}\``,
     returnData: {
       returnNumber,
       orderNumber: order.orderNumber,
       status: returnStatus,
       refundAmount: order.total,
-      refundReference,
       refundStatus,
     },
   };
@@ -1229,51 +1210,6 @@ function tryUnitConversion(text: string): string | null {
   return null;
 }
 
-const CAPITALS: Record<string, string> = {
-  pakistan: 'Islamabad',
-  france: 'Paris',
-  'united kingdom': 'London',
-  uk: 'London',
-  england: 'London',
-  japan: 'Tokyo',
-  usa: 'Washington, D.C.',
-  'united states': 'Washington, D.C.',
-  america: 'Washington, D.C.',
-  china: 'Beijing',
-  india: 'New Delhi',
-  turkey: 'Ankara',
-  uae: 'Abu Dhabi',
-  'united arab emirates': 'Abu Dhabi',
-  'saudi arabia': 'Riyadh',
-  germany: 'Berlin',
-  italy: 'Rome',
-  spain: 'Madrid',
-  canada: 'Ottawa',
-  australia: 'Canberra',
-  brazil: 'Brasília',
-  egypt: 'Cairo',
-  russia: 'Moscow',
-  bangladesh: 'Dhaka',
-  iran: 'Tehran',
-  afghanistan: 'Kabul',
-  indonesia: 'Jakarta',
-  malaysia: 'Kuala Lumpur',
-  thailand: 'Bangkok',
-  'south korea': 'Seoul',
-  korea: 'Seoul',
-  switzerland: 'Bern',
-  netherlands: 'Amsterdam',
-  portugal: 'Lisbon',
-  greece: 'Athens',
-  qatar: 'Doha',
-  oman: 'Muscat',
-  kuwait: 'Kuwait City',
-  norway: 'Oslo',
-  sweden: 'Stockholm',
-  mexico: 'Mexico City',
-  argentina: 'Buenos Aires',
-};
-
 function answerDeterministicGeneralQuestion(
   msg: string,
   storeName: string,
@@ -1298,7 +1234,7 @@ function answerDeterministicGeneralQuestion(
     }
     const answer = wantSmaller ? (n1 < n2 ? cmpMatch[2] : cmpMatch[3]) : (n1 > n2 ? cmpMatch[2] : cmpMatch[3]);
     return {
-      reply: `Mathematically, **${answer}** is ${cmpMatch[1].toLowerCase()} (**${Math.max(n1, n2)} > ${Math.min(n1, n2)}**). *(Note: in software versioning, 9.11 is a later minor build than 9.9.)*`,
+      reply: `Mathematically, **${answer}** is ${cmpMatch[1].toLowerCase()} (**${Math.max(n1, n2)} > ${Math.min(n1, n2)}**).`,
       isFactualOrGreeting: true,
     };
   }
@@ -1326,98 +1262,48 @@ function answerDeterministicGeneralQuestion(
     };
   }
 
-  // 5. Capitals lookup
-  const capMatch = q.match(/\bcapital(?:\s+city)?\s+of\s+(?:the\s+)?([a-z\s]+?)[?.!]*$/i);
-  if (capMatch) {
-    const country = capMatch[1].trim().toLowerCase();
-    const capital = CAPITALS[country];
-    if (capital) {
-      const displayCountry = country.replace(/\b\w/g, (c) => c.toUpperCase());
-      return {
-        reply: `The capital of **${displayCountry}** is **${capital}**.`,
-        isFactualOrGreeting: true,
-      };
-    }
-  }
-
-  // 6. High-frequency factual science / tech / general trivia
-  if (/\b(boiling point of water|what temperature does water boil)\b/i.test(q)) {
-    return { reply: 'At standard atmospheric pressure (1 atm), water boils at **100°C (212°F)**.', isFactualOrGreeting: true };
-  }
-  if (/\b(freezing point of water|what temperature does water freeze)\b/i.test(q)) {
-    return { reply: 'At standard atmospheric pressure, pure water freezes at **0°C (32°F)**.', isFactualOrGreeting: true };
-  }
-  if (/\bspeed of light\b/i.test(q)) {
-    return { reply: 'The speed of light in a vacuum is approximately **299,792,458 meters per second** (about **300,000 km/s**).', isFactualOrGreeting: true };
-  }
-  if (/\bhow many planets\b/i.test(q)) {
-    return { reply: 'There are **8** planets in our solar system: Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, and Neptune.', isFactualOrGreeting: true };
-  }
-  if (/\b(largest planet|biggest planet)\b/i.test(q)) {
-    return { reply: '**Jupiter** is the largest planet in our solar system.', isFactualOrGreeting: true };
-  }
-  if (/\b(closest planet to the sun|nearest planet to the sun)\b/i.test(q)) {
-    return { reply: '**Mercury** is the closest planet to the Sun (even though Venus is the hottest due to its dense greenhouse atmosphere).', isFactualOrGreeting: true };
-  }
-  if (/\b(how many continents)\b/i.test(q)) {
-    return { reply: 'There are **7 continents** on Earth: Asia, Africa, North America, South America, Antarctica, Europe, and Australia (Oceania).', isFactualOrGreeting: true };
-  }
-  if (/\b(largest ocean|deepest ocean)\b/i.test(q)) {
-    return { reply: 'The **Pacific Ocean** is both the largest and the deepest ocean on Earth.', isFactualOrGreeting: true };
-  }
-  if (/\b(why (do )?stars twinkle)\b/i.test(q)) {
-    return { reply: 'Stars appear to twinkle because their light bends repeatedly through moving layers of warm and cool air in Earth’s atmosphere before reaching your eyes (**astronomical scintillation**).', isFactualOrGreeting: true };
-  }
-  if (/\bwhy is the sky blue\b/i.test(q)) {
-    return { reply: 'The sky looks blue due to **Rayleigh scattering**: atmospheric gases scatter shorter blue wavelengths of sunlight in every direction much more effectively than longer red wavelengths.', isFactualOrGreeting: true };
-  }
-  if (/\b(how many bones in (the )?human body)\b/i.test(q)) {
-    return { reply: 'An adult human body has **206 bones** (babies are born with around 270–300 softer bones/cartilage that gradually fuse).', isFactualOrGreeting: true };
-  }
-  if (/\b(chemical formula (of|for) water)\b/i.test(q)) {
-    return { reply: 'The chemical formula for water is **H₂O** (two hydrogen atoms bonded to one oxygen atom).', isFactualOrGreeting: true };
-  }
   if (/\bwho (are you|made you|built you|created you)\b/i.test(q) || /\bwhat can you do\b/i.test(q)) {
     return {
-      reply: `I’m **${storeName}**, your AI shopping and customer support assistant! I can:\n• Check product availability, prices, sizes, colors & stock\n• Track orders (\`SA-...\`) and share delivery updates\n• Answer shipping, payment (**Stripe & COD**), promo code (**\`WELCOME10\`**), and **30-day return** policies\n• Start eligible return & refund requests or connect you with support\n• Help with quick calculations and unit conversions!`,
+      reply: `I’m **${storeName}**, your AI shopping and customer support assistant! I can help you check product availability and recommendations, track orders (\`SA-...\`), update pre-dispatch delivery addresses, start eligible return & refund requests, answer shipping and return policy questions, or connect you with our support team.`,
       isFactualOrGreeting: true,
     };
   }
   if (/^(hi|hello|hey|salam|assalam|assalam[- ]o[- ]alaikum|good morning|good afternoon|good evening)\b[!.,\s]*$/i.test(q) || /\bhow are you\b/i.test(q)) {
     return {
-      reply: `Hello! I’m doing great and ready to help on **${storeName}**. Ask me about any outfit, fragrance, order number, shipping/return policy, or even a quick calculation!`,
+      reply: `Hello! Ready to help on **${storeName}**. Ask me about any outfit, fragrance, order number, shipping/return policy, or product recommendation!`,
       isFactualOrGreeting: true,
     };
   }
   if (/^(thanks|thank you|thx|jazakallah|shukriya)\b/i.test(q)) {
     return {
-      reply: `You're very welcome! Let me know anytime if you want help finding an outfit, checking an order, or anything else on **${storeName}**.`,
+      reply: `You're very welcome! Let me know anytime if you need help finding an item, checking an order, or anything else on **${storeName}**.`,
       isFactualOrGreeting: true,
     };
-  }
-  if (/\b(joke|tell me a joke)\b/i.test(q)) {
-    return {
-      reply: 'Why did the winter shawl refuse to argue? Because it preferred to keep everything wrapped up warmly! Ask another question or browse our catalog anytime.',
-      isFactualOrGreeting: true,
-    };
-  }
-  if (/\bwhat is (mongodb|next\.?js|typescript|react|api)\b/i.test(q)) {
-    if (/mongodb/i.test(q)) return { reply: '**MongoDB** is a NoSQL document database that stores records as flexible JSON-like documents in collections.', isFactualOrGreeting: true };
-    if (/next\.?js/i.test(q)) return { reply: '**Next.js** is a full-stack React framework with App Router server rendering, API routes, static optimization, and TypeScript support.', isFactualOrGreeting: true };
-    if (/typescript/i.test(q)) return { reply: '**TypeScript** is a strongly typed superset of JavaScript that compiles to plain JavaScript and catches type bugs before runtime.', isFactualOrGreeting: true };
-    if (/react/i.test(q)) return { reply: '**React** is a component-based JavaScript library for building interactive user interfaces with declarative state.', isFactualOrGreeting: true };
-    if (/\bapi\b/i.test(q)) return { reply: 'An **API (Application Programming Interface)** is a defined contract allowing software components to exchange requests and responses cleanly.', isFactualOrGreeting: true };
   }
 
-  // Clean, simple fallback without exposing internal infrastructure details
   const hasKeyHint = featuredName ? ` (such as **${featuredName}**)` : '';
   return {
-    reply: `I can help you with **${storeName}** product availability and recommendations${hasKeyHint}, order tracking, delivery address updates, returns & refunds, shipping policies, and quick math or unit conversions. What would you like help with today?`,
+    reply: `I can help you with **${storeName}** product availability and recommendations${hasKeyHint}, order tracking, delivery address updates, returns & refunds, and shipping policies. What would you like help with today?`,
     isFactualOrGreeting: false,
   };
 }
 
+const LIVE_CTX_TTL_MS = 30_000;
+let cachedLiveCtx: Awaited<ReturnType<typeof loadLiveStoreContextText>> | null = null;
+let cachedLiveCtxAt = 0;
+
 async function buildLiveStoreContextText() {
+  const now = Date.now();
+  if (cachedLiveCtx && now - cachedLiveCtxAt < LIVE_CTX_TTL_MS) {
+    return cachedLiveCtx;
+  }
+  const fresh = await loadLiveStoreContextText();
+  cachedLiveCtx = fresh;
+  cachedLiveCtxAt = now;
+  return fresh;
+}
+
+async function loadLiveStoreContextText() {
   const [settings, categories, products, storeContent] = await Promise.all([
     StoreSettings.findOne({ key: 'global' }).lean(),
     Category.find({ isActive: true }).sort({ sortOrder: 1 }).lean(),
@@ -1428,18 +1314,29 @@ async function buildLiveStoreContextText() {
       )
       .sort({ soldCount: -1 })
       .lean(),
-    StoreContent.findOne({ key: 'global' }).select('policies trendGrid newInCards').lean(),
+    StoreContent.findOne({ key: 'global' })
+      .select('policies trendGrid newInCards sizeChart chatbotQuickActions')
+      .lean(),
   ]);
 
   const storeName = settings?.storeName || 'ShopAssist AI';
   const catalogLines = products.map((p) => {
     const cat = (p.category as unknown as { name?: string })?.name || '';
-    return `- ${p.name} (SKU: ${p.sku}, Category: ${cat}, Price: Rs.${p.price}${p.comparePrice ? ` was Rs.${p.comparePrice}` : ''}, Colors: ${(p.colors || []).join('/')}, Sizes: ${(p.sizes || []).join('/')}, Material: ${p.material || 'N/A'}, InStock: ${p.stock})`;
+    return `- ${p.name} (Slug: ${p.slug}, SKU: ${p.sku}, Category: ${cat}, Price: Rs.${p.price}${p.comparePrice ? ` was Rs.${p.comparePrice}` : ''}, Colors: ${(p.colors || []).join('/')}, Sizes: ${(p.sizes || []).join('/')}, Material: ${p.material || 'N/A'}, InStock: ${p.stock})`;
   });
 
   const policyLines = (storeContent?.policies || []).map(
-    (pol) => `- [${pol.section}] ${pol.summary}`
+    (pol) => `- [id:${pol.id} | ${pol.section}] ${pol.summary}`
   );
+
+  const sizeChartLines = (storeContent?.sizeChart || []).map(
+    (row) => `- Size ${row.size}: Chest ${row.chest}", Length ${row.length}", Shoulder ${row.shoulder}"`
+  );
+
+  const dynamicFollowUps = [
+    ...(storeContent?.chatbotQuickActions || []).map((a) => a.prompt),
+    ...categories.slice(0, 2).map((c) => `Show ${c.name}`),
+  ].filter(Boolean);
 
   return {
     settings,
@@ -1447,6 +1344,7 @@ async function buildLiveStoreContextText() {
     products: products as unknown as LiveProductRecord[],
     storeContent,
     storeName,
+    dynamicFollowUps: Array.from(new Set(dynamicFollowUps)).slice(0, 3),
     promptContext: `Store Name: ${storeName}
 Support Email: ${settings?.supportEmail || 'wecare@shopassistai.com'}
 Support Phone: ${settings?.supportPhone || '+92 (0)42 111-738-245'}
@@ -1459,6 +1357,9 @@ Active Categories: ${categories.map((c) => `${c.name} (/category/${c.slug})`).jo
 
 LIVE STORE PRODUCT CATALOG:
 ${catalogLines.join('\n')}
+
+STORE SIZE CHART (INCHES):
+${sizeChartLines.join('\n') || 'Standard XS–XL sizing'}
 
 STORE POLICIES & FAQS:
 ${policyLines.join('\n')}`,
@@ -1557,66 +1458,7 @@ function extractAddressChangeInput(
   return { street: rawAddress };
 }
 
-let llmCooldownUntil = 0;
-
-async function callGroundedLLM(params: {
-  apiKey: string;
-  storeName: string;
-  systemPrompt: string;
-  history?: ChatHistoryItem[];
-  userMessage: string;
-}): Promise<string | null> {
-  if (Date.now() < llmCooldownUntil) return null;
-  const isOpenRouter = params.apiKey.startsWith('sk-or-');
-  const openai = new OpenAI({
-    apiKey: params.apiKey,
-    timeout: 12000,
-    ...(isOpenRouter
-      ? {
-          baseURL: 'https://openrouter.ai/api/v1',
-          defaultHeaders: {
-            'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000',
-            'X-Title': params.storeName,
-          },
-        }
-      : {}),
-  });
-
-  const candidateModels = isOpenRouter
-    ? ['openrouter/free', 'openai/gpt-4o-mini']
-    : ['gpt-4o-mini'];
-
-  const messages = [
-    { role: 'system' as const, content: params.systemPrompt },
-    ...(params.history || []).slice(-6).map((h) => ({
-      role: h.role as 'user' | 'assistant',
-      content: h.content,
-    })),
-    { role: 'user' as const, content: params.userMessage },
-  ];
-
-  for (const model of candidateModels) {
-    try {
-      const completion = await openai.chat.completions.create({
-        model,
-        temperature: 0.2,
-        max_tokens: 700,
-        messages,
-      });
-      const text = completion.choices[0]?.message?.content?.trim();
-      if (text) {
-        return text;
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/\b429\b|\b402\b|rate limit|insufficient credits/i.test(msg)) {
-        llmCooldownUntil = Date.now() + 5 * 60 * 1000;
-      }
-      console.warn(`LLM model ${model} fallback:`, msg);
-    }
-  }
-  return null;
-}
+let openrouterUseFreeFallback = false;
 
 export async function processAIChat(params: {
   message: string;
@@ -1647,15 +1489,19 @@ export async function processAIChat(params: {
   const lastAssistant = [...historyList].reverse().find((m) => m.role === 'assistant');
   const lastActions = lastAssistant?.actionsTaken || [];
 
+  const awaitingTicketEmail =
+    lastActions.includes('awaiting_email_for_ticket') && Boolean(extractEmailAddress(rawMsg));
+
   // 1. Explicit Escalation / Complicated Case / Human Agent Request
   const wantsHuman =
+    awaitingTicketEmail ||
     (/\b(talk to (?:a |an )?(?:human|agent|person|representative|manager|supervisor|someone)|speak (?:to|with) (?:a |an )?(?:human|agent|person|representative|manager|supervisor|someone)|connect me (?:to|with)|escalate(?:\s+this|\s+my|\s+to|\s+sa-)?|open (?:a |support )?ticket|create (?:a |support )?ticket|file (?:a )?complaint|real person|human support|support specialist|charged twice|double charge)\b/i.test(
       lower
     ) ||
       (/\bsupport team\b/i.test(lower) && !/\b(email|phone|number|contact|address|hours)\b/i.test(lower))) ||
     (/\b(my order|my parcel|my package|received|arrived|delivered)\b/i.test(lower) &&
       /\b(damaged|defective|broken|wrong item|wrong size|missing item)\b/i.test(lower) &&
-      !/\b(policy|eligible|can i|what if|rules)\b/i.test(lower));
+      !/\b(policy|eligible|can i|could i|what if|if it|if my|rules|unless)\b/i.test(lower));
 
   // 2. Policy vs Action classification for Returns & Tracking
   const isAskingReturnPolicy =
@@ -1731,9 +1577,9 @@ export async function processAIChat(params: {
 
   // Strict store/website domain classification (avoids false positives on math/science/off-topic questions)
   const storeCatalogTerms =
-    /\b(khaddar|velvet|marina|dobby|cambric|cotton|satin|bedford|unstitched|blazers?|coats?|sweaters?|cardigans?|jackets?|dresses?|peshwas|pants|trousers?|shirts?|tops?|shawls?|perfumes?|fragrances?|scents?|mists?|rouge|echo|matcha|no\.?\s*9|west|ready to wear|pret|collections?|shopassist|outfits?|suits?|2-piece|3-piece|2pc|3pc|wedding|festive|formal|casual|winter|summer)\b/i;
+    /\b(khaddar|velvet|marina|dobby|cambric|cotton|satin|bedford|unstitched|blazers?|coats?|sweaters?|cardigans?|jackets?|dresses?|peshwas|pants|trousers?|shirts?|tops?|shawls?|perfumes?|fragrances?|scents?|mists?|rouge|echo|matcha|no\.?\s*9|west|ready to wear|pret|collections?|shopassist|outfits?|suits?|2-piece|3-piece|2pc|3pc)\b/i;
   const storeActionTerms =
-    /\b(recommend|suggest|shipping|delivery|courier|payment|pay|stripe|visa|mastercard|cod|cash on delivery|coupon|promo|welcome10|contact|phone|email|address|store location|website|account|login|register|cart|bag|checkout|wishlist|policy|policies|faq|size guide|size chart|what sizes|catalog|category|categories|in stock|out of stock|cheapest|lowest(?:\s+pric(?:e|ed|es))?|lower\s+pric(?:e|ed|es)|highest(?:\s+pric(?:e|ed|es))?|higher\s+pric(?:e|ed|es)|most expensive|least expensive|affordable|inexpensive|priciest|costliest|new arrivals?|trending|special offers?|on sale|compare price|wear|gift|occasion)\b/i;
+    /\b(recommend|suggest|shipping|delivery|courier|payment|pay|stripe|visa|mastercard|cod|cash on delivery|coupon|promo|welcome10|contact|phone|email|address|store location|website|account|login|register|cart|bag|checkout|wishlist|policy|policies|faq|size guide|size chart|what sizes|catalog|category|categories|in stock|out of stock|cheapest|lowest(?:\s+pric(?:e|ed|es))?|lower\s+pric(?:e|ed|es)|highest(?:\s+pric(?:e|ed|es))?|higher\s+pric(?:e|ed|es)|most expensive|least expensive|affordable|inexpensive|priciest|costliest|new arrivals?|trending|special offers?|on sale|compare price)\b/i;
   const catalogQueryPhrasing =
     /\b(do you (have|sell|carry|offer)|what (products|items|suits|clothes|dresses|fragrances|sizes|colors)|show\s+(?:me|ready to wear|unstitched|west|fragrances?|perfumes?|khaddar|velvet|coats?|blazers?|suits?|shirts?|dresses?|items?|products?|highest|higher|lowest|lower|cheapest|most expensive|all)|(?:highest|higher|lowest|lower|cheapest|most expensive)\s+(?:pric(?:e|ed|es)\s+)?(?:product|products|item|items|suit|suits|fragrance|fragrances|outfit|outfits)|is .*\b(?:available|in stock)\b|price of|how much (is|are|for)|anything under|under rs\.?|below rs\.?|above rs\.?|over rs\.?|between rs\.?|rs\.?\s*\d+|pkr\s*\d+)\b/i;
 
@@ -1755,20 +1601,38 @@ export async function processAIChat(params: {
   // --- HANDLE EXPLICIT ESCALATION ---
   if (wantsHuman) {
     const order = await lookupOrder(activeOrderContext, params.userId, params.userEmail);
+    const providedEmail = extractEmailAddress(rawMsg);
+    const supportAddr = (liveCtx.settings?.supportEmail || 'wecare@shopassistai.com').toLowerCase();
+    const candidateEmail =
+      providedEmail ||
+      (params.userEmail && params.userEmail.toLowerCase() !== supportAddr ? params.userEmail : undefined) ||
+      order?.guestEmail ||
+      order?.shippingAddress?.email;
+
+    if (!candidateEmail) {
+      actionsTaken.push('awaiting_email_for_ticket');
+      return {
+        reply: `I'll connect you with our customer care team right away. Please share your **email address** so our support team can create your ticket and reply directly to your inbox.`,
+        intent: 'escalation',
+        sources: [{ type: 'faq', title: `${storeName} Support Desk`, url: '/contact' }],
+        actionsTaken,
+        orderData: order ? formatOrderSummary(order) : undefined,
+        followUpSuggestions: liveCtx.dynamicFollowUps,
+        escalated: false,
+        resolved: false,
+      };
+    }
+
     const ticketNumber = `TKT-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
     const summaryText = [
       ...(params.history || []).slice(-4).map((m) => `${m.role.toUpperCase()}: ${m.content}`),
-      `USER: ${msg}`,
+      `USER: ${rawMsg}`,
     ].join('\n');
 
     await Ticket.create({
       ticketNumber,
       user: params.userId || undefined,
-      guestEmail:
-        params.userEmail ||
-        order?.guestEmail ||
-        liveCtx.settings?.supportEmail ||
-        'wecare@shopassistai.com',
+      guestEmail: candidateEmail,
       guestName: params.userName || order?.shippingAddress?.name || 'Store Visitor',
       subject: order ? `Support Escalation — Order ${order.orderNumber}` : `Customer Support Escalation`,
       category: order ? 'order' : 'general',
@@ -1786,31 +1650,28 @@ export async function processAIChat(params: {
     });
 
     actionsTaken.push(`create_ticket:${ticketNumber}`);
-    const notifyEmail = params.userEmail || order?.guestEmail || order?.shippingAddress?.email;
-    if (notifyEmail) {
-      await sendStoreEmail({
-        to: notifyEmail,
-        subject: `Support Ticket Created (${ticketNumber}) | ${storeName}`,
-        type: 'ticket_created',
-        referenceNumber: ticketNumber,
-        orderNumber: order?.orderNumber,
-        title: 'Support Ticket Created',
-        subtitle: `Reference ${ticketNumber} has been assigned to our support team.`,
-        bodyHtml: `<p>Our customer care specialist has received your conversation summary and will follow up shortly.</p>`,
-      });
-    }
+    await sendStoreEmail({
+      to: candidateEmail,
+      subject: `Support Ticket Created (${ticketNumber}) | ${storeName}`,
+      type: 'ticket_created',
+      referenceNumber: ticketNumber,
+      orderNumber: order?.orderNumber,
+      title: 'Support Ticket Created',
+      subtitle: `Reference ${ticketNumber} has been assigned to our support team.`,
+      bodyHtml: `<p>Our customer care specialist has received your conversation summary and will reply directly to <strong>${candidateEmail}</strong> shortly.</p>`,
+    });
 
     return {
-      reply: `I understand this requires personal attention from our specialist team. I've escalated your case and created Support Ticket **${ticketNumber}** with a summary of our conversation${order ? ` linked to Order **${order.orderNumber}**` : ''
-        }.\n\nOur support desk (${liveCtx.settings?.supportEmail || 'wecare@shopassistai.com'}) will follow up shortly.`,
+      reply: `I've escalated your case and created Support Ticket **${ticketNumber}** with a summary of our conversation${order ? ` linked to Order **${order.orderNumber}**` : ''
+        }.\n\nOur customer care team will reply directly to **${candidateEmail}** (from ${liveCtx.settings?.supportEmail || 'wecare@shopassistai.com'}) shortly.`,
       intent: 'escalation',
       sources: [{ type: 'faq', title: `${storeName} Support Desk`, url: '/contact' }],
       actionsTaken,
       ticketNumber,
       orderData: order ? formatOrderSummary(order) : undefined,
-      followUpSuggestions: ['Track an order', 'Browse Ready to Wear', 'View Shipping & Returns'],
+      followUpSuggestions: liveCtx.dynamicFollowUps,
       escalated: true,
-      resolved: false,
+      resolved: true,
     };
   }
 
@@ -1834,7 +1695,7 @@ export async function processAIChat(params: {
     if (!targetOrderNum) {
       actionsTaken.push('awaiting_order_for_return');
       return {
-        reply: `I can verify your **${returnWindowDays}-day** return eligibility and initiate a return right away. Please share your **Order Number** (for example \`SA-2026-1002\`), or visit our self-service **Returns Portal** (\`/returns\`).`,
+        reply: `I can verify your **${returnWindowDays}-day** return eligibility and submit a return & refund request for Admin approval right away. Please share your **Order Number** (for example \`SA-2026-1002\`).`,
         intent: 'return_request',
         sources: sources.length > 0 ? sources : [{ type: 'policy', title: 'Returns & Exchanges', url: '/policies/returns' }],
         actionsTaken,
@@ -2042,7 +1903,7 @@ export async function processAIChat(params: {
     };
   }
 
-  // --- HANDLE AUTONOMOUS ORDER CANCELLATION + AUTOMATIC STRIPE REFUND ---
+  // --- HANDLE ORDER CANCELLATION REQUEST (PENDING ADMIN APPROVAL) ---
   if (wantsCancelAction) {
     const candidate = await lookupOrder(
       activeOrderContext,
@@ -2057,7 +1918,7 @@ export async function processAIChat(params: {
       return {
         reply: activeOrderContext
           ? `I couldn't find an order matching **${activeOrderContext}**. Please double-check your order number.`
-          : `I can cancel eligible pre-dispatch orders right away and issue an automatic Stripe refund if already paid. Please share your **Order Number** (such as \`SA-2026-1003\`).`,
+          : `I can submit a cancellation & refund request for eligible pre-dispatch orders for Admin approval. Please share your **Order Number** (such as \`SA-2026-1003\`).`,
         intent: 'order_tracking',
         sources: [{ type: 'policy', title: 'Order Tracking & Cancellation', url: '/track-order' }],
         actionsTaken,
@@ -2085,7 +1946,7 @@ export async function processAIChat(params: {
 
     if (!['pending', 'confirmed'].includes(orderDoc.status)) {
       return {
-        reply: `Order **${orderDoc.orderNumber}** is currently **${orderDoc.status.toUpperCase()}** and has already moved past the pre-dispatch stage. Once delivered, you can submit a return & refund request, or connect with our support team now.`,
+        reply: `Order **${orderDoc.orderNumber}** is currently **${orderDoc.status.toUpperCase()}** and has already moved past the pre-dispatch stage. Once delivered, you can submit a return & refund request for Admin approval, or connect with our support team now.`,
         intent: 'shipping_policy',
         sources: [{ type: 'order', title: `Order ${orderDoc.orderNumber}`, url: `/track-order?order=${orderDoc.orderNumber}` }],
         actionsTaken,
@@ -2096,28 +1957,118 @@ export async function processAIChat(params: {
       };
     }
 
-    const cancelRes = await cancelAndRefundOrder({
-      order: orderDoc,
-      actor: 'ai',
-      reason: msg,
-      sendEmail: true,
-    });
-    const refreshed = await Order.findById(orderDoc._id).populate('items.product', 'name slug images').lean();
-    actionsTaken.push(`cancel_order:${orderDoc.orderNumber}`);
-    if (cancelRes.refunded && cancelRes.refundReference) {
-      actionsTaken.push(`stripe_refund:${cancelRes.refundReference}`);
+    const existingPending = await Return.findOne({
+      order: orderDoc._id,
+      status: { $in: ['pending', 'approved'] },
+    }).lean();
+
+    if (existingPending) {
+      const refreshed = await Order.findById(orderDoc._id).populate('items.product', 'name slug images').lean();
+      return {
+        reply: `A cancellation & refund request (**${existingPending.returnNumber}**) for Order **${orderDoc.orderNumber}** is already **pending Admin approval**.${
+          orderDoc.paymentMethod === 'stripe' && orderDoc.paymentStatus === 'paid'
+            ? ' Once approved by Admin, your Stripe refund will be issued automatically.'
+            : ''
+        }`,
+        intent: 'order_tracking',
+        sources: [{ type: 'order', title: `Order ${orderDoc.orderNumber}`, url: `/track-order?order=${orderDoc.orderNumber}` }],
+        actionsTaken: [`cancel_request_pending:${orderDoc.orderNumber}`],
+        orderData: refreshed ? formatOrderSummary(refreshed) : formatOrderSummary(candidate!),
+        returnData: {
+          returnNumber: existingPending.returnNumber,
+          orderNumber: orderDoc.orderNumber,
+          status: existingPending.status,
+          refundAmount: existingPending.refundAmount,
+          refundReference: existingPending.refundReference,
+          refundStatus: existingPending.refundStatus,
+        },
+        followUpSuggestions: ['Track my order', 'Browse Ready to Wear'],
+        escalated: false,
+        resolved: true,
+      };
     }
 
+    const cancelReqNumber = `RET-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
+    const createdCancelReq = await Return.create({
+      returnNumber: cancelReqNumber,
+      order: orderDoc._id,
+      orderNumber: orderDoc.orderNumber,
+      user: orderDoc.user || params.userId,
+      customerEmail:
+        orderDoc.guestEmail || orderDoc.shippingAddress.email || params.userEmail || 'guest@shopassistai.com',
+      customerName: orderDoc.shippingAddress.name,
+      items: orderDoc.items.map((item) => ({
+        product: item.product,
+        name: item.name,
+        quantity: item.quantity,
+        price: item.price,
+        reason: 'Order cancellation requested via AI Support',
+        condition: 'unopened',
+      })),
+      reason: `Order cancellation & refund requested via AI Support: ${msg}`,
+      description: `Pre-dispatch cancellation request submitted via AI Support — awaiting Admin approval before Stripe refund/cancellation.`,
+      status: 'pending',
+      refundAmount: orderDoc.total,
+      refundStatus: 'pending',
+      refundMethod: orderDoc.paymentMethod || 'stripe',
+      initiatedByAI: true,
+      statusHistory: [
+        {
+          status: 'pending',
+          timestamp: new Date(),
+          note: 'Cancellation & refund request created by AI Support (awaiting admin approval)',
+        },
+      ],
+    });
+
+    orderDoc.statusHistory.push({
+      status: orderDoc.status,
+      timestamp: new Date(),
+      note: `Cancellation & refund request ${cancelReqNumber} submitted via AI Support (pending admin approval)`,
+    });
+    await orderDoc.save();
+
+    await Ticket.create({
+      ticketNumber: `TKT-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
+      user: orderDoc.user || params.userId,
+      guestEmail: orderDoc.guestEmail || orderDoc.shippingAddress.email || 'guest@shopassistai.com',
+      guestName: orderDoc.shippingAddress.name,
+      subject: `Cancellation & Refund Request (Pending Admin Approval) — ${cancelReqNumber} (${orderDoc.orderNumber})`,
+      category: 'order',
+      status: 'open',
+      priority: 'high',
+      relatedOrder: orderDoc._id,
+      relatedReturn: createdCancelReq._id,
+      messages: [
+        {
+          sender: 'ai',
+          content: `Customer requested cancellation & refund for Order ${orderDoc.orderNumber} (Rs. ${orderDoc.total.toLocaleString()}). Request ${cancelReqNumber} is awaiting Admin approval before Stripe refund is issued.`,
+          timestamp: new Date(),
+        },
+      ],
+    });
+
+    const refreshed = await Order.findById(orderDoc._id).populate('items.product', 'name slug images').lean();
+    actionsTaken.push(`request_cancel:${orderDoc.orderNumber}`);
+    actionsTaken.push('notify_support_team');
+
     return {
-      reply: cancelRes.refunded
-        ? `Order **${orderDoc.orderNumber}** has been **CANCELLED** and an automatic **Stripe refund** (**${cancelRes.refundReference}** for **Rs. ${(
-            cancelRes.order.refundAmount || cancelRes.order.total
-          ).toLocaleString()}**) has been processed.\n\n**Order Status:** \`cancelled\` · **Payment Status:** \`${cancelRes.order.paymentStatus}\`\nConfirmation email has been sent.`
-        : `Order **${orderDoc.orderNumber}** has been **CANCELLED** and stock has been restored.\n\n**Order Status:** \`cancelled\` · **Payment Status:** \`${cancelRes.order.paymentStatus}\``,
+      reply: `Your cancellation & refund request (**${cancelReqNumber}**) for Order **${orderDoc.orderNumber}** has been submitted for **Admin approval**.\n\n**Order Status:** \`${orderDoc.status}\` · **Payment Status:** \`${orderDoc.paymentStatus}\`\n${
+        orderDoc.paymentMethod === 'stripe' && orderDoc.paymentStatus === 'paid'
+          ? 'Your **Stripe refund** will be processed automatically as soon as an admin approves this cancellation.'
+          : 'Our admin team will review and confirm your cancellation shortly.'
+      }`,
       intent: 'order_tracking',
       sources: [{ type: 'order', title: `Order ${orderDoc.orderNumber}`, url: `/track-order?order=${orderDoc.orderNumber}` }],
       actionsTaken,
       orderData: refreshed ? formatOrderSummary(refreshed) : formatOrderSummary(candidate!),
+      returnData: {
+        returnNumber: cancelReqNumber,
+        orderNumber: orderDoc.orderNumber,
+        status: 'pending',
+        refundAmount: orderDoc.total,
+        refundStatus: 'pending',
+      },
       followUpSuggestions: ['Browse Ready to Wear', 'View Return Policy'],
       escalated: false,
       resolved: true,
@@ -2289,111 +2240,10 @@ export async function processAIChat(params: {
         wantsMostExpensive: false,
       };
 
-  const matchedPolicies = await matchPoliciesFromDB(msg);
+  const matchedPolicies = isWebsiteRelated ? await matchPoliciesFromDB(msg) : [];
   const budget = catalogResult.budget.max;
 
-  // --- LIVE LLM (OPENROUTER / OPENAI) GROUNDED IN LIVE STORE DATA ---
-  const llmApiKey = (process.env.OPENAI_API_KEY || '').trim();
-  if (llmApiKey) {
-    const verifiedMatchesBlock =
-      catalogResult.matches.length > 0
-        ? `\nVERIFIED MATCHING PRODUCTS FOR THIS QUERY (in exact priority/price order — present ONLY these):\n` +
-          catalogResult.matches
-            .map((p, idx) => {
-              const was = p.comparePrice && p.comparePrice > p.price ? ` (was Rs. ${p.comparePrice.toLocaleString()})` : '';
-              return `${idx + 1}. ${p.name} | Category: ${p.category?.name || 'General'} | Price: Rs. ${p.price.toLocaleString()}${was} | Stock: ${p.stock} | Sizes: ${(p.sizes || []).join(', ') || 'Standard'} | Colors: ${(p.colors || []).join(', ') || 'N/A'} | Material: ${p.material || 'N/A'} | Care: ${p.careInstructions || 'N/A'}`;
-            })
-            .join('\n')
-        : catalogResult.specificSearchMissed
-          ? `\nCATALOG CHECK RESULT: 0 in-stock products matched the customer's exact filter/budget. Inform them clearly using only real categories (${liveCtx.categories.map((c) => c.name).join(', ')}) and real starting price.`
-          : '';
-
-    const activeProductBlock = activePageProduct
-      ? `\nCUSTOMER IS CURRENTLY VIEWING: ${activePageProduct.name} (SKU: ${activePageProduct.sku}, Price: Rs. ${activePageProduct.price.toLocaleString()}, Category: ${activePageProduct.category?.name || 'General'})`
-      : '';
-
-    const systemPrompt = `You are ${liveCtx.settings?.aiBotName || 'ShopAssist AI'}, the intelligent shopping and customer support assistant for ${storeName}.
-
-LIVE STORE CONTEXT:
-${liveCtx.promptContext}${activeProductBlock}${verifiedMatchesBlock}
-
-STRICT ACCURACY RULES:
-1. Understand the customer's exact intent first (whether they are asking about product availability, highest/lowest price, budget filtering, outfit/gift recommendations, comparisons, sizing, shipping, payments, promo code WELCOME10, return/refund policy, or general questions).
-2. NEVER invent products, prices, SKUs, stock counts, or policies. Cite ONLY verified facts from LIVE STORE CONTEXT above.
-3. When VERIFIED MATCHING PRODUCTS are listed above, respond with ONLY those exact items in that exact order with their exact Rs. prices and details.
-4. For policy/shipping/return/payment questions, give clear, concise answers grounded in STORE POLICIES & FAQS.
-5. NEVER mention internal database names (such as MongoDB), backend code, or API keys in your response.`;
-
-    const aiText = await callGroundedLLM({
-      apiKey: llmApiKey,
-      storeName,
-      systemPrompt,
-      history: params.history,
-      userMessage: msg,
-    });
-
-    if (aiText) {
-      let matchedProductsForCards = catalogResult.matches;
-      if (matchedProductsForCards.length === 0 && !catalogResult.specificSearchMissed) {
-        const replyLower = aiText.toLowerCase();
-        matchedProductsForCards = liveCtx.products
-          .filter(
-            (p) =>
-              p.stock > 0 &&
-              (replyLower.includes(p.name.toLowerCase()) || replyLower.includes(p.sku.toLowerCase()))
-          )
-          .slice(0, 4);
-      }
-
-      const cards = matchedProductsForCards.map(toProductCard);
-      if (cards.length > 0) {
-        actionsTaken.push(`recommend_products:count=${cards.length}`);
-        sources.push({ type: 'product', title: `${storeName} Product Catalog`, url: '/products' });
-      }
-      if (matchedPolicies.length > 0) {
-        matchedPolicies.slice(0, 2).forEach((p) =>
-          sources.push({
-            type: 'policy',
-            title: p.title,
-            url: p.id === 'refund-1' ? '/policies/returns#refunds' : p.slug === 'faq' ? '/faq' : `/policies/${p.slug}`,
-          })
-        );
-        actionsTaken.push(`policy_lookup:${matchedPolicies.map((p) => p.id).join(',')}`);
-      }
-      if (sources.length === 0) {
-        sources.push({ type: 'faq', title: `${storeName} Assistant`, url: '/faq' });
-      }
-      actionsTaken.push(isWebsiteRelated || cards.length > 0 ? 'llm_store_answer' : 'llm_general_answer');
-
-      const resolvedIntent = isAskingReturnPolicy
-        ? 'return_policy'
-        : /\b(shipping|delivery|courier|free shipping)\b/i.test(lower)
-          ? 'shipping_policy'
-          : cards.length > 0
-            ? 'product_recommendation'
-            : matchedPolicies.length > 0
-              ? 'policy_inquiry'
-              : isWebsiteRelated
-                ? 'general_inquiry'
-                : 'general_knowledge';
-
-      return {
-        reply: aiText,
-        intent: resolvedIntent,
-        sources,
-        actionsTaken,
-        suggestedProducts: cards.length > 0 ? cards : undefined,
-        followUpSuggestions:
-          isWebsiteRelated || cards.length > 0
-            ? ['Browse Ready to Wear', 'Show Fragrances', 'View Shipping & Returns']
-            : ['Winter Khaddar under Rs. 8,000', 'Show Fragrances', 'Track an Order'],
-        escalated: false,
-        resolved: true,
-      };
-    }
-  }
-
-  // --- DETERMINISTIC ACCURATE STORE ANSWERS (NO FALSE MATCHES) ---
+  // --- FAST-PATH DETERMINISTIC STORE ANSWERS (<50ms, zero external LLM latency) ---
 
   const lowerWithoutCod = lower.replace(/\bcash on delivery\b/gi, '');
   const wantsShippingInfo = /\b(shipping|delivery|courier|free shipping|shipping cost|shipping fee|delivery charges|express|how long.*deliver)\b/i.test(lowerWithoutCod);
@@ -2419,7 +2269,7 @@ STRICT ACCURACY RULES:
       sources,
       actionsTaken,
       suggestedProducts: [toProductCard(p)],
-      followUpSuggestions: ['Show similar Ready to Wear', 'View Shipping & Returns', 'How can I track my order?'],
+      followUpSuggestions: liveCtx.dynamicFollowUps,
       escalated: false,
       resolved: true,
     };
@@ -2436,7 +2286,7 @@ STRICT ACCURACY RULES:
         .some((w) => w.length >= 4 && !STOPWORDS.has(w) && lower.includes(w)));
   const wantsSizeCareInfo =
     !hasSpecificNamedProduct &&
-    /\b(size guide|size chart|what sizes|sizing|measurements|unstitched.*piece|fabric care|wash|dry clean|how to wash)\b/i.test(
+    /\b(size guide|size chart|what sizes|sizing|measurements|chest size|chest|shoulder|length|unstitched.*piece|fabric care|wash|dry clean|how to wash)\b/i.test(
       lower
     );
   const wantsPrivacyInfo = /\b(privacy|data security|card safe|personal data)\b/i.test(lower);
@@ -2473,7 +2323,7 @@ STRICT ACCURACY RULES:
         ? `**Eligibility for ${contextProd.name}:** Apparel items can be returned or exchanged within **${returnWindowDays} days** of delivery as long as they remain unworn, unwashed, and with original tags attached.\n\n`
         : '';
     infoSections.push(
-      `${productNote}**Return, Exchange & Refund Policy (${returnWindowDays}-Day Window):**\n• Eligible items may be returned or exchanged within **${returnWindowDays} days** of delivery (unworn, unwashed, original tags & packaging intact).\n• **Exceptions:** Fragrances and intimate apparel are **non-returnable** unless received damaged or defective.\n• **Refund Timeline:** Approved **Stripe card** refunds process within **5–7 business days**; **COD** orders refund via bank transfer or store credit.\n• Start a request anytime on the **Returns Portal** (\`/returns\`) or share your order number here.`
+      `${productNote}**Return, Exchange & Refund Policy (${returnWindowDays}-Day Window):**\n• Eligible items may be returned or exchanged within **${returnWindowDays} days** of delivery (unworn, unwashed, original tags & packaging intact).\n• **Exceptions:** Fragrances and intimate apparel are **non-returnable** unless received damaged or defective.\n• **Refund Timeline:** Approved **Stripe card** refunds process automatically once approved by Admin (typically **5–7 business days** to your card); **COD** orders refund via bank transfer or store credit.\n• Share your **Order Number** right here in chat and I will verify eligibility and submit your request for Admin approval.`
     );
     if (rp) infoPolicies.push(rp);
     if (rfp) infoPolicies.push(rfp);
@@ -2511,8 +2361,11 @@ STRICT ACCURACY RULES:
 
   if (wantsSizeCareInfo) {
     const fp = allDbPolicies.find((p) => p.id === 'faq-3');
+    const sizeRows = (liveCtx.storeContent?.sizeChart || []).map(
+      (r) => `• **${r.size}:** Chest ${r.chest}", Length ${r.length}", Shoulder ${r.shoulder}"`
+    );
     infoSections.push(
-      `**Sizing & Fabric Care:**\n• **Ready to Wear & WEST:** Sizes **XS, S, M, L, XL**.\n• **Unstitched:** **3-Piece (3PC)** fabric kits (shirt fabric, dyed trouser & shawl/dupatta).\n• **Fragrances:** ` + '`100ml`' + ` Eau de Parfum & ` + '`150ml`' + ` Fine Body Mists.\n• ${fp?.summary || 'Check individual product tabs for specific wash/dry-clean care notes.'}`
+      `**Sizing & Fabric Care:**\n${sizeRows.length > 0 ? sizeRows.join('\n') : '• **Ready to Wear & WEST:** Sizes **XS, S, M, L, XL**.'}\n• **Unstitched:** **3-Piece (3PC)** fabric kits (shirt fabric, dyed trouser & shawl/dupatta).\n• **Fragrances:** ` + '`100ml`' + ` Eau de Parfum & ` + '`150ml`' + ` Fine Body Mists.\n• ${fp?.summary || 'Check individual product tabs for specific wash/dry-clean care notes.'}`
     );
     if (fp) infoPolicies.push(fp);
   }
@@ -2575,11 +2428,7 @@ STRICT ACCURACY RULES:
       sources,
       actionsTaken,
       suggestedProducts: wantsPromoInfo ? liveCtx.products.filter((p) => p.comparePrice && p.comparePrice > p.price).slice(0, 4).map(toProductCard) : undefined,
-      followUpSuggestions: isAskingReturnPolicy
-        ? ['I want a refund for my order', 'Where is my order?', 'Talk to support specialist']
-        : wantsShippingInfo
-          ? ['Where is my order?', 'Can I change my delivery address?', 'How do I get a refund?']
-          : ['Recommend Khaddar under Rs. 8,000', 'Show Fragrances', 'How can I track my order?'],
+      followUpSuggestions: liveCtx.dynamicFollowUps,
       escalated: false,
       resolved: true,
     };
@@ -2600,7 +2449,7 @@ STRICT ACCURACY RULES:
         sources,
         actionsTaken,
         suggestedProducts: cards,
-        followUpSuggestions: ['What sizes does it come in?', 'View Shipping & Returns', `Browse ${catalogResult.matches[0].category?.name || 'Ready to Wear'}`],
+        followUpSuggestions: liveCtx.dynamicFollowUps,
         escalated: false,
         resolved: true,
       };
@@ -2640,10 +2489,213 @@ STRICT ACCURACY RULES:
       sources,
       actionsTaken,
       suggestedProducts: cards,
-      followUpSuggestions: ['Winter Khaddar under Rs. 8,000', 'Show Fragrances', 'View Shipping & Returns'],
+      followUpSuggestions: liveCtx.dynamicFollowUps,
       escalated: false,
       resolved: true,
     };
+  }
+
+  // D-fast. Pure math, unit conversion, date, or greeting (<5ms)
+  const featuredFirst = liveCtx.products[0]?.name;
+  const quickGeneral = answerDeterministicGeneralQuestion(msg, storeName, featuredFirst);
+  if (quickGeneral.isFactualOrGreeting) {
+    actionsTaken.push('general_accurate_reply');
+    sources.push({ type: 'faq', title: `${storeName} Assistant`, url: '/faq' });
+    return {
+      reply: quickGeneral.reply,
+      intent: 'general_knowledge',
+      sources,
+      actionsTaken,
+      followUpSuggestions: liveCtx.dynamicFollowUps,
+      escalated: false,
+      resolved: true,
+    };
+  }
+
+  // --- ACTIVE AI MODEL (OPENAI OR OPENROUTER) FOR NUANCED / SEMANTIC / OPEN QUERIES ---
+  const configuredAiKey = process.env.OPENAI_API_KEY?.trim();
+  if (configuredAiKey) {
+    try {
+      const isOpenRouter = configuredAiKey.startsWith('sk-or-');
+      const openai = new OpenAI({
+        apiKey: configuredAiKey,
+        ...(isOpenRouter
+          ? {
+              baseURL: 'https://openrouter.ai/api/v1',
+              defaultHeaders: {
+                'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000',
+                'X-Title': storeName,
+              },
+            }
+          : {}),
+      });
+
+      const verifiedPoliciesNote =
+        matchedPolicies.length > 0
+          ? `VERIFIED STORE POLICIES FOR THIS QUERY:\n${matchedPolicies
+              .map((p) => `- ${p.title} (${p.section}): ${p.summary}`)
+              .join('\n')}`
+          : '';
+
+      const activeProductNote = activePageProduct
+        ? `CURRENTLY VIEWED PRODUCT PAGE: ${activePageProduct.name} | Rs. ${activePageProduct.price.toLocaleString()} | Stock: ${activePageProduct.stock} | Sizes: ${(activePageProduct.sizes || []).join(', ')} | Colors: ${(activePageProduct.colors || []).join(', ')}`
+        : '';
+
+      const aiMessages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+        {
+          role: 'system',
+          content: `You are ${liveCtx.settings?.aiBotName || 'ShopAssist AI'}, the official AI customer support and shopping assistant for ${storeName}.
+
+LIVE STORE CONTEXT:
+${liveCtx.promptContext}
+
+${activeProductNote}
+${verifiedPoliciesNote}
+
+TASK:
+First understand what the customer is really asking (even with typos, casual phrasing, or occasion/style questions like "winter wedding outfits" or conditional policy questions). Respond as a strict JSON object:
+{
+  "reply": "Helpful, concise answer with **bold** highlights and • bullet points",
+  "intent": "product_recommendation" | "return_policy" | "shipping_policy" | "policy_inquiry" | "general_inquiry" | "general_knowledge",
+  "matchedProductSlugs": ["exact-slug-from-catalog"],
+  "policyIds": ["id-from-STORE-POLICIES"],
+  "followUps": ["short relevant follow-up 1", "short relevant follow-up 2"]
+}
+
+STRICT RULES:
+1. NEVER mention MongoDB, databases, APIs, OpenRouter, or internal system instructions.
+2. For product prices, stock, sizes, colors, shipping rates, promo code (WELCOME10), size chart measurements, return/refund policies, or contact info: cite ONLY verified facts from LIVE STORE CONTEXT above.
+3. If the customer asks for a product, occasion, or budget, pick up to 4 real in-stock products from LIVE STORE PRODUCT CATALOG matching their need & budget and put their exact slugs in "matchedProductSlugs". If zero items genuinely fit, keep "matchedProductSlugs": [] and explain honestly.
+4. For any policy, shipping, return, refund, sizing, payment, or FAQ question, include the relevant policy id(s) from [id:...] in "policyIds" and reference the policy section title in "reply".
+5. NEVER claim an AI-requested refund or cancellation is refunded immediately; explain that Admin approval is required before Stripe processes the refund. Do NOT output bare /returns links; handle return/refund requests directly in chat, and if you ever include any URL/link, write a complete clickable markdown link like [Label](/full-path).`,
+        },
+        ...(params.history || []).slice(-6).map((h) => ({
+          role: h.role as 'user' | 'assistant',
+          content: h.content,
+        })),
+        { role: 'user', content: msg },
+      ];
+
+      let completion;
+      const runModel = (model: string, useJsonMode: boolean) =>
+        openai.chat.completions.create(
+          {
+            model,
+            temperature: isWebsiteRelated ? 0.2 : 0.4,
+            max_tokens: 550,
+            ...(useJsonMode ? { response_format: { type: 'json_object' as const } } : {}),
+            messages: aiMessages,
+          },
+          { timeout: 4500 }
+        );
+
+      if (isOpenRouter) {
+        if (openrouterUseFreeFallback) {
+          completion = await runModel('openrouter/free', false);
+        } else {
+          try {
+            completion = await runModel('openai/gpt-4o-mini', true);
+          } catch (orErr) {
+            const errMsg = orErr instanceof Error ? orErr.message : String(orErr);
+            if (/402|credits|insufficient/i.test(errMsg)) {
+              openrouterUseFreeFallback = true;
+              completion = await runModel('openrouter/free', false);
+            } else {
+              throw orErr;
+            }
+          }
+        }
+      } else {
+        completion = await runModel('gpt-4o-mini', true);
+      }
+
+      const rawContent = completion.choices[0]?.message?.content?.trim() || '';
+      if (rawContent) {
+        let parsedJson: {
+          reply?: string;
+          intent?: string;
+          matchedProductSlugs?: string[];
+          policyIds?: string[];
+          followUps?: string[];
+        } | null = null;
+        try {
+          const cleanedJson = rawContent.replace(/^```(?:json)?\s*|\s*```$/gi, '').trim();
+          parsedJson = JSON.parse(cleanedJson);
+        } catch {
+          parsedJson = { reply: rawContent };
+        }
+
+        const aiText = (parsedJson?.reply || rawContent)
+          .trim()
+          .replace(/\bMongoDB\b/gi, 'our store system');
+
+        let matchedList: LiveProductRecord[] = [];
+        if (Array.isArray(parsedJson?.matchedProductSlugs)) {
+          const slugSet = new Set(parsedJson.matchedProductSlugs.map((s) => String(s).toLowerCase()));
+          matchedList = liveCtx.products
+            .filter((p) => p.stock > 0 && slugSet.has(p.slug.toLowerCase()))
+            .slice(0, 4);
+        }
+
+        const cards = matchedList.map(toProductCard);
+        if (cards.length > 0) {
+          actionsTaken.push(`recommend_products:count=${cards.length}`);
+          sources.push({ type: 'product', title: `${storeName} Product Catalog`, url: '/products' });
+        }
+
+        const aiPolicyIds = new Set((parsedJson?.policyIds || []).map((id) => String(id)));
+        const resolvedPolicies =
+          aiPolicyIds.size > 0
+            ? allDbPolicies.filter((p) => aiPolicyIds.has(p.id))
+            : matchedPolicies;
+
+        if (resolvedPolicies.length > 0) {
+          resolvedPolicies.slice(0, 2).forEach((p) =>
+            sources.push({
+              type: 'policy',
+              title: p.title,
+              url: p.id === 'refund-1' ? '/policies/returns#refunds' : p.slug === 'faq' ? '/faq' : `/policies/${p.slug}`,
+            })
+          );
+          actionsTaken.push(`policy_lookup:${resolvedPolicies.map((p) => p.id).join(',')}`);
+        }
+        if (sources.length === 0) {
+          sources.push({ type: 'faq', title: `${storeName} Assistant`, url: '/faq' });
+        }
+        actionsTaken.push(isWebsiteRelated ? 'openai_store_answer' : 'openai_general_answer');
+
+        const resolvedIntent =
+          cards.length > 0
+            ? 'product_recommendation'
+            : parsedJson?.intent && ['return_policy', 'shipping_policy', 'policy_inquiry', 'general_inquiry', 'general_knowledge'].includes(parsedJson.intent)
+              ? parsedJson.intent
+              : resolvedPolicies.length > 0
+                ? resolvedPolicies[0].slug === 'shipping'
+                  ? 'shipping_policy'
+                  : 'policy_inquiry'
+                : isWebsiteRelated
+                  ? 'general_inquiry'
+                  : 'general_knowledge';
+
+        const aiFollowUps = Array.isArray(parsedJson?.followUps)
+          ? parsedJson.followUps.filter((x) => typeof x === 'string' && x.trim()).slice(0, 3)
+          : [];
+
+        return {
+          reply: aiText,
+          intent: resolvedIntent,
+          sources,
+          actionsTaken,
+          suggestedProducts: cards.length > 0 ? cards : undefined,
+          followUpSuggestions:
+            aiFollowUps.length > 0 ? aiFollowUps : liveCtx.dynamicFollowUps,
+          escalated: false,
+          resolved: true,
+        };
+      }
+    } catch (err) {
+      console.warn('AI API fallback triggered:', err instanceof Error ? err.message : err);
+    }
   }
 
   // Honest message when user searched for a product/price/category with 0 exact matches
@@ -2662,25 +2714,23 @@ STRICT ACCURACY RULES:
       intent: 'product_recommendation',
       sources,
       actionsTaken,
-      followUpSuggestions: ['Browse Ready to Wear', 'Show Fragrances', 'Winter Khaddar under Rs. 8,000'],
+      followUpSuggestions: liveCtx.dynamicFollowUps,
       escalated: false,
       resolved: true,
     };
   }
 
-  // D. General Knowledge, Math, Unit Conversions & Everyday Assistant
-  const featuredFirst = liveCtx.products[0]?.name;
-  const general = answerDeterministicGeneralQuestion(msg, storeName, featuredFirst);
-  actionsTaken.push(general.isFactualOrGreeting ? 'general_accurate_reply' : 'general_unconfigured_llm');
+  // Final general fallback
+  actionsTaken.push('general_unconfigured_llm');
   sources.push({ type: 'faq', title: `${storeName} Assistant`, url: '/faq' });
 
   return {
-    reply: general.reply,
-    intent: general.isFactualOrGreeting ? 'general_knowledge' : 'unanswered_general',
+    reply: quickGeneral.reply,
+    intent: 'unanswered_general',
     sources,
     actionsTaken,
-    followUpSuggestions: ['Recommend Khaddar under Rs. 8,000', 'Show Fragrances', 'How can I track my order?'],
+    followUpSuggestions: liveCtx.dynamicFollowUps,
     escalated: false,
-    resolved: general.isFactualOrGreeting,
+    resolved: false,
   };
 }

@@ -3,7 +3,9 @@
 import React from 'react';
 
 function renderInlineMarkdown(text: string, darkBg = false): React.ReactNode[] {
-  const tokens = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g);
+  const tokens = text.split(
+    /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|https?:\/\/[^\s)]+|(?:^|\s)\/(?:returns|track-order|products\/[a-z0-9-]+|category\/[a-z0-9-]+|policies\/[a-z-]+(?:#[a-z-]+)?|faq|contact|account))/gi
+  );
   return tokens.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
@@ -33,6 +35,53 @@ function renderInlineMarkdown(text: string, darkBg = false): React.ReactNode[] {
         </code>
       );
     }
+    const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+    if (linkMatch) {
+      const [, label, href] = linkMatch;
+      const isInternal = href.startsWith('/');
+      return (
+        <a
+          key={idx}
+          href={href}
+          {...(isInternal ? {} : { target: '_blank', rel: 'noopener noreferrer' })}
+          className={`underline font-medium ${darkBg ? 'text-white' : 'text-black hover:text-neutral-600'}`}
+        >
+          {label}
+        </a>
+      );
+    }
+    if (/^https?:\/\//i.test(part)) {
+      const cleanUrl = part.replace(/[.,!?;:]+$/, '');
+      const trailing = part.slice(cleanUrl.length);
+      return (
+        <React.Fragment key={idx}>
+          <a
+            href={cleanUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`underline font-medium break-all ${darkBg ? 'text-white' : 'text-black hover:text-neutral-600'}`}
+          >
+            {cleanUrl}
+          </a>
+          {trailing}
+        </React.Fragment>
+      );
+    }
+    const pathMatch = part.match(/^(\s?)(\/(?:returns|track-order|products\/[a-z0-9-]+|category\/[a-z0-9-]+|policies\/[a-z-]+(?:#[a-z-]+)?|faq|contact|account))$/i);
+    if (pathMatch) {
+      const [, leadingSpace, path] = pathMatch;
+      return (
+        <React.Fragment key={idx}>
+          {leadingSpace}
+          <a
+            href={path}
+            className={`underline font-medium ${darkBg ? 'text-white' : 'text-black hover:text-neutral-600'}`}
+          >
+            {path}
+          </a>
+        </React.Fragment>
+      );
+    }
     return <React.Fragment key={idx}>{part}</React.Fragment>;
   });
 }
@@ -55,6 +104,18 @@ export default function FormattedMessage({
         const trimmed = line.trim();
         if (!trimmed) {
           return <div key={i} className="h-1" />;
+        }
+
+        const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+        if (headingMatch) {
+          return (
+            <h4
+              key={i}
+              className={`font-bold text-[13px] pt-1 ${darkBg ? 'text-white' : 'text-black'}`}
+            >
+              {renderInlineMarkdown(headingMatch[1], darkBg)}
+            </h4>
+          );
         }
 
         const speakerMatch = trimmed.match(/^(USER|ASSISTANT|ADMIN|AI):\s*(.*)$/);

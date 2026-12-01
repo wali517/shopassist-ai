@@ -1,8 +1,20 @@
-import NextAuth from 'next-auth';
+import NextAuth, { type DefaultSession } from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import bcrypt from 'bcryptjs';
 import connectDB from '@/lib/mongodb';
 import User from '@/lib/models/User';
+
+declare module 'next-auth' {
+  interface Session {
+    user: {
+      id: string;
+      role: 'customer' | 'admin';
+    } & DefaultSession['user'];
+  }
+  interface User {
+    role?: 'customer' | 'admin';
+  }
+}
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   trustHost: true,

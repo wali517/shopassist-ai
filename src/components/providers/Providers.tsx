@@ -108,6 +108,12 @@ export interface StorefrontContentData {
   chatbotQuickActions: { label: string; prompt: string }[];
   categoryQuickLinks?: { label: string; href: string }[];
   sizeChart?: { size: string; chest: string; shoulder: string; length: string }[];
+  filterOptions?: {
+    sizes: string[];
+    colors: string[];
+    pricePresets: { label: string; min: string; max: string }[];
+    sortOptions: { value: string; label: string }[];
+  };
 }
 
 const DEFAULT_SETTINGS: PublicStoreSettings = {

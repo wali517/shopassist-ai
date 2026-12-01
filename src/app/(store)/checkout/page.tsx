@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState, Suspense } from 'react';
+import React, { useEffect, useMemo, useState, Suspense } from 'react';
 import SafeImage from '@/components/ui/SafeImage';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
@@ -14,9 +14,10 @@ import {
   useStripe,
   useElements,
 } from '@stripe/react-stripe-js';
-import { CreditCard, Lock, Truck, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { CreditCard, Lock, Truck, AlertCircle, CheckCircle2, MapPin } from 'lucide-react';
 import { useCart, useStoreData } from '@/components/providers/Providers';
 import { notifyStoreSync } from '@/lib/sync';
+import { getTabSession } from '@/lib/tabAuth';
 import Breadcrumb from '@/components/store/Breadcrumb';
 import Input from '@/components/ui/Input';
 import toast from 'react-hot-toast';
@@ -270,6 +271,17 @@ function CheckoutContent() {
 
   const [selectedMethod, setSelectedMethod] = useState<'stripe' | 'cod'>('stripe');
   const [codProcessing, setCodProcessing] = useState(false);
+  const [savedAddresses, setSavedAddresses] = useState<
+    { label: string; street: string; city: string; province: string; postalCode?: string; isDefault?: boolean }[]
+  >([]);
+  const [saveNewAddress, setSaveNewAddress] = useState(false);
+
+  const tabSession = getTabSession();
+  const isCustomerSession = Boolean(
+    session?.user &&
+      (session.user as { role?: string }).role !== 'admin' &&
+      tabSession?.role !== 'admin'
+  );
 
   const publishableKey = settings.stripePublishableKey || process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || '';
   const freeThreshold = settings.freeShippingThreshold;
@@ -300,12 +312,61 @@ function CheckoutContent() {
     notes: '',
   });
 
-  const sessionParts = (session?.user?.name || '').split(' ');
+  useEffect(() => {
+    if (!isCustomerSession) return;
+    let active = true;
+    fetch('/api/account/profile', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((j) => {
+        if (!active || !j?.success || !j?.data) return;
+        const addrs = Array.isArray(j.data.addresses) ? j.data.addresses : [];
+        setSavedAddresses(addrs);
+        const def = addrs.find((a: { isDefault?: boolean }) => a.isDefault) || addrs[0];
+        setShipping((prev) => ({
+          ...prev,
+          phone: prev.phone || j.data.phone || '',
+          street: prev.street || def?.street || '',
+          city: prev.street ? prev.city : def?.city || prev.city,
+          province: prev.street ? prev.province : def?.province || prev.province,
+          postalCode: prev.postalCode || def?.postalCode || '',
+        }));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isCustomerSession]);
+
+  const sessionParts = isCustomerSession ? (session?.user?.name || '').split(' ') : [];
   const shipping: ShippingFormState = {
     ...shippingForm,
     firstName: shippingForm.firstName || sessionParts[0] || '',
     lastName: shippingForm.lastName || sessionParts.slice(1).join(' ') || '',
-    email: shippingForm.email || session?.user?.email || '',
+    email: shippingForm.email || (isCustomerSession ? session?.user?.email || '' : ''),
+  };
+
+  const persistAddressIfRequested = async () => {
+    if (!isCustomerSession || !saveNewAddress || !shipping.street.trim()) return;
+    const alreadyExists = savedAddresses.some(
+      (a) => a.street.toLowerCase() === shipping.street.trim().toLowerCase()
+    );
+    if (alreadyExists) return;
+    const updated = [
+      ...savedAddresses,
+      {
+        label: 'Checkout Address',
+        street: shipping.street.trim(),
+        city: shipping.city.trim(),
+        province: shipping.province.trim(),
+        postalCode: shipping.postalCode.trim(),
+        isDefault: savedAddresses.length === 0,
+      },
+    ];
+    await fetch('/api/account/profile', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ addresses: updated }),
+    }).catch(() => {});
   };
 
   const stripePromise = useMemo(
@@ -359,6 +420,7 @@ function CheckoutContent() {
       });
       const json = await res.json();
       if (!json.success) throw new Error(json.error || 'Failed to place order');
+      await persistAddressIfRequested();
       clearCart();
       notifyStoreSync('orders');
       toast.success(`Order ${json.data.orderNumber} confirmed!`);
@@ -402,14 +464,14 @@ function CheckoutContent() {
                 label="First Name *"
                 value={shipping.firstName}
                 onChange={(e) => setShipping({ ...shipping, firstName: e.target.value })}
-                placeholder="Ayesha"
+                placeholder="First name"
                 required
               />
               <Input
                 label="Last Name"
                 value={shipping.lastName}
                 onChange={(e) => setShipping({ ...shipping, lastName: e.target.value })}
-                placeholder="Khan"
+                placeholder="Last name"
               />
             </div>
 
@@ -431,13 +493,56 @@ function CheckoutContent() {
               />
             </div>
 
+            {isCustomerSession && savedAddresses.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#444444] flex items-center gap-1.5">
+                  <MapPin size={12} /> Saved Addresses
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {savedAddresses.map((addr, idx) => (
+                    <button
+                      key={`${addr.label}-${idx}`}
+                      type="button"
+                      onClick={() =>
+                        setShipping((prev) => ({
+                          ...prev,
+                          street: addr.street,
+                          city: addr.city,
+                          province: addr.province,
+                          postalCode: addr.postalCode || '',
+                        }))
+                      }
+                      className={`px-3 py-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
+                        shipping.street === addr.street
+                          ? 'border-black bg-black text-white'
+                          : 'border-[#e5e5e5] bg-[#f9f9fb] text-[#222222] hover:border-black'
+                      }`}
+                    >
+                      <span className="font-semibold">{addr.label}:</span> {addr.street}, {addr.city}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <Input
               label="Street Address *"
               value={shipping.street}
               onChange={(e) => setShipping({ ...shipping, street: e.target.value })}
-              placeholder="House 14, Street 7, DHA Phase 5"
+              placeholder="Street address, house / flat / sector"
               required
             />
+
+            {isCustomerSession && (
+              <label className="flex items-center gap-2 text-xs text-[#444444] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={saveNewAddress}
+                  onChange={(e) => setSaveNewAddress(e.target.checked)}
+                />
+                Save this delivery address to my account
+              </label>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <Input
@@ -511,7 +616,10 @@ function CheckoutContent() {
                     shippingValid={shippingValid}
                     total={total}
                     couponCode={couponCode}
-                    onOrderSuccess={(num) => router.push(`/checkout/success?order=${num}`)}
+                    onOrderSuccess={async (num) => {
+                      await persistAddressIfRequested();
+                      router.push(`/checkout/success?order=${num}`);
+                    }}
                   />
                 </Elements>
               ) : (

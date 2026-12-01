@@ -96,6 +96,12 @@ export interface IStoreContent extends Document {
     shoulder: string;
     length: string;
   }[];
+  filterOptions?: {
+    sizes: string[];
+    colors: string[];
+    pricePresets: { label: string; min: string; max: string }[];
+    sortOptions: { value: string; label: string }[];
+  };
   updatedAt: Date;
 }
 
@@ -198,6 +204,12 @@ const StoreContentSchema = new Schema<IStoreContent>(
     chatbotQuickActions: [{ label: String, prompt: String }],
     categoryQuickLinks: [{ label: String, href: String }],
     sizeChart: [{ size: String, chest: String, shoulder: String, length: String }],
+    filterOptions: {
+      sizes: [String],
+      colors: [String],
+      pricePresets: [{ label: String, min: String, max: String }],
+      sortOptions: [{ value: String, label: String }],
+    },
   },
   { timestamps: true }
 );
