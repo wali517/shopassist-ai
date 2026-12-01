@@ -41,11 +41,6 @@ const nextConfig: NextConfig = {
     ],
     unoptimized: true,
   },
-  experimental: {
-    serverActions: {
-      allowedOrigins: ["localhost:3000"],
-    },
-  },
   poweredByHeader: false,
   compress: true,
   reactStrictMode: true,
