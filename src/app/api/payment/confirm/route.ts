@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import Order from '@/lib/models/Order';
-import { getStripe } from '@/lib/stripe';
+import { getStripeClient } from '@/lib/stripe';
 import { confirmOrderStripePayment, syncOrderStripeFailure } from '@/lib/orderLifecycle';
 
 export async function POST(request: NextRequest) {
@@ -13,7 +13,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Missing orderId or paymentIntentId' }, { status: 400 });
     }
 
-    const stripe = getStripe();
+    const stripe = await getStripeClient();
     const pi = await stripe.paymentIntents.retrieve(paymentIntentId);
 
     const order = await Order.findById(orderId);

@@ -2530,7 +2530,11 @@ export async function processAIChat(params: {
   }
 
   // --- ACTIVE AI MODEL (OPENAI OR OPENROUTER) FOR NUANCED / SEMANTIC / OPEN QUERIES ---
-  const configuredAiKey = process.env.OPENAI_API_KEY?.trim();
+  let configuredAiKey = process.env.OPENAI_API_KEY?.trim() || '';
+  if (!configuredAiKey) {
+    const aiSettingsDoc = await StoreSettings.findOne({ key: 'global' }).select('+openaiApiKey').lean();
+    configuredAiKey = aiSettingsDoc?.openaiApiKey?.trim() || '';
+  }
   if (configuredAiKey) {
     try {
       const isOpenRouter = configuredAiKey.startsWith('sk-or-');

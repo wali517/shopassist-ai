@@ -16,23 +16,26 @@ export async function GET(request: NextRequest) {
     await connectDB();
     await ensureSeeded();
 
-    let settings = await StoreSettings.findOne({ key: 'global' }).lean();
+    let settings = await StoreSettings.findOne({ key: 'global' }).select('+stripeSecretKey').lean();
     if (!settings) {
-      settings = await StoreSettings.create({ key: 'global' });
+      await StoreSettings.create({ key: 'global' });
+      settings = await StoreSettings.findOne({ key: 'global' }).select('+stripeSecretKey').lean();
     }
 
     const smtpStatus = await resolveSmtpConfig();
+    const hasDbStripeSecret = Boolean(settings?.stripeSecretKey?.trim());
+    const safeSettings = settings ? { ...settings, stripeSecretKey: undefined } : {};
 
     return NextResponse.json({
       success: true,
       data: {
-        ...settings,
+        ...safeSettings,
         smtpConfigured: smtpStatus.isReady,
         effectiveSmtpUser: smtpStatus.smtpUser,
         envEmailPassConfigured: Boolean(process.env.EMAIL_PASS?.trim()),
-        stripeSecretConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
+        stripeSecretConfigured: Boolean(process.env.STRIPE_SECRET_KEY || hasDbStripeSecret),
         stripePublishableKey:
-          settings.stripePublishableKey || process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || '',
+          settings?.stripePublishableKey || process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || '',
       },
     });
   } catch (error) {

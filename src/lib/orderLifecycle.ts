@@ -1,7 +1,7 @@
 import Order, { IOrder } from '@/lib/models/Order';
 import Product from '@/lib/models/Product';
 import Return from '@/lib/models/Return';
-import { getStripe, refundStripePaymentIntent } from '@/lib/stripe';
+import { getStripeClient, refundStripePaymentIntent } from '@/lib/stripe';
 import { sendOrderConfirmationEmail, sendOrderTrackingEmail, sendPaymentFailedEmail } from '@/lib/email';
 
 function extractCustomerTarget(order: IOrder): { email?: string; name: string } {
@@ -285,7 +285,7 @@ export async function cancelAndRefundOrder(params: {
 }
 
 export async function verifyLiveStripePaymentStatus(paymentIntentId: string) {
-  const stripe = getStripe();
+  const stripe = await getStripeClient();
   return stripe.paymentIntents.retrieve(paymentIntentId);
 }
 

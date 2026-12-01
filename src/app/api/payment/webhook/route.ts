@@ -3,7 +3,7 @@ import Stripe from 'stripe';
 import connectDB from '@/lib/mongodb';
 import Order from '@/lib/models/Order';
 import Return from '@/lib/models/Return';
-import { getStripe } from '@/lib/stripe';
+import { getStripeClient } from '@/lib/stripe';
 import {
   cancelAndRefundOrder,
   confirmOrderStripePayment,
@@ -16,7 +16,7 @@ export async function POST(request: NextRequest) {
     const signature = request.headers.get('stripe-signature');
     const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
-    const stripe = getStripe();
+    const stripe = await getStripeClient();
     let event: Stripe.Event;
 
     if (webhookSecret && signature) {

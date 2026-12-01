@@ -19,6 +19,8 @@ export interface IStoreSettings extends Document {
   smtpFrom: string;
   stripeEnabled: boolean;
   stripePublishableKey: string;
+  stripeSecretKey?: string;
+  openaiApiKey?: string;
   codEnabled: boolean;
   aiEnabled: boolean;
   aiBotName: string;
@@ -52,6 +54,8 @@ const StoreSettingsSchema = new Schema<IStoreSettings>(
     smtpFrom: { type: String, default: process.env.EMAIL_FROM || 'wecare@shopassistai.com' },
     stripeEnabled: { type: Boolean, default: true },
     stripePublishableKey: { type: String, default: process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || '' },
+    stripeSecretKey: { type: String, default: '', select: false },
+    openaiApiKey: { type: String, default: '', select: false },
     codEnabled: { type: Boolean, default: true },
     aiEnabled: { type: Boolean, default: true },
     aiBotName: { type: String, default: 'ShopAssist AI' },

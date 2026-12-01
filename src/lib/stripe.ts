@@ -1,13 +1,36 @@
 import Stripe from 'stripe';
+import connectDB from '@/lib/mongodb';
+import StoreSettings from '@/lib/models/StoreSettings';
 
 let stripeInstance: Stripe | null = null;
+let cachedKey = '';
 
 export function getStripe(): Stripe {
-  const secretKey = process.env.STRIPE_SECRET_KEY;
+  const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
   if (!secretKey) {
     throw new Error('STRIPE_SECRET_KEY environment variable is not configured');
   }
-  if (!stripeInstance) {
+  if (!stripeInstance || cachedKey !== secretKey) {
+    cachedKey = secretKey;
+    stripeInstance = new Stripe(secretKey, {
+      typescript: true,
+    });
+  }
+  return stripeInstance;
+}
+
+export async function getStripeClient(): Promise<Stripe> {
+  let secretKey = process.env.STRIPE_SECRET_KEY?.trim() || '';
+  if (!secretKey) {
+    await connectDB();
+    const doc = await StoreSettings.findOne({ key: 'global' }).select('+stripeSecretKey').lean();
+    secretKey = doc?.stripeSecretKey?.trim() || '';
+  }
+  if (!secretKey) {
+    throw new Error('Stripe secret key is not configured in environment or StoreSettings');
+  }
+  if (!stripeInstance || cachedKey !== secretKey) {
+    cachedKey = secretKey;
     stripeInstance = new Stripe(secretKey, {
       typescript: true,
     });
@@ -22,7 +45,7 @@ export async function createCardPaymentIntent(params: {
   customerEmail: string;
   customerName: string;
 }) {
-  const stripe = getStripe();
+  const stripe = await getStripeClient();
   const amountInSmallestUnit = Math.max(Math.round(params.amountPKR * 100), 20000);
 
   const paymentIntent = await stripe.paymentIntents.create({
@@ -56,7 +79,7 @@ export async function refundStripePaymentIntent(params: {
   reason?: 'requested_by_customer' | 'duplicate' | 'fraudulent';
   metadata?: Record<string, string>;
 }): Promise<StripeRefundResult> {
-  const stripe = getStripe();
+  const stripe = await getStripeClient();
   const pi = await stripe.paymentIntents.retrieve(params.paymentIntentId);
 
   if (pi.status === 'succeeded') {
