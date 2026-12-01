@@ -1253,6 +1253,21 @@ export async function seedDatabase(force = false): Promise<{ seeded: boolean }> 
   }
   await connectDB();
 
+  if (!force) {
+    const [hasLatestProduct, hasMigratedContent] = await Promise.all([
+      Product.exists({ sku: 'PRS26SCH6135_999' }),
+      StoreContent.exists({
+        key: 'global',
+        'filterOptions.sizes.0': { $exists: true },
+        'categoryQuickLinks.0': { $exists: true },
+        'sizeChart.0': { $exists: true },
+      }),
+    ]);
+    if (hasLatestProduct && hasMigratedContent) {
+      return { seeded: false };
+    }
+  }
+
   const existingProducts = await Product.countDocuments();
   const hasContent = Boolean(await StoreContent.exists({ key: 'global' }));
   const hasLegacyCategories = Boolean(

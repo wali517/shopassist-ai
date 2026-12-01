@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { revalidatePath } from 'next/cache';
 import connectDB from '@/lib/mongodb';
 import StoreContent from '@/lib/models/StoreContent';
 import { ensureSeeded } from '@/lib/seed';
@@ -66,6 +67,8 @@ export async function PUT(request: NextRequest) {
       { $set: update },
       { new: true, upsert: true }
     ).lean();
+
+    revalidatePath('/', 'layout');
 
     return NextResponse.json({ success: true, data: updated });
   } catch (error) {

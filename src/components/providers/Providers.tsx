@@ -490,7 +490,7 @@ export function useStoreData(): StoreDataContextValue {
 
 export default function Providers({ children }: { children: React.ReactNode }) {
   return (
-    <SessionProvider>
+    <SessionProvider refetchOnWindowFocus={false}>
       <CartProvider>
         <SearchProvider>
           <WishlistProvider>{children}</WishlistProvider>
