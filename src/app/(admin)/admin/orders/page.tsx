@@ -148,8 +148,8 @@ export default function AdminOrdersPage() {
                 <th className="p-4">Customer</th>
                 <th className="p-4">Date</th>
                 <th className="p-4">Payment</th>
-                <th className="p-4">Status</th>
                 <th className="p-4">Total</th>
+                <th className="p-4">Status</th>
                 <th className="p-4 text-right">Manage</th>
               </tr>
             </thead>
@@ -161,8 +161,8 @@ export default function AdminOrdersPage() {
                     <td className="p-4"><SkeletonBox className="h-3.5 w-28" /></td>
                     <td className="p-4"><SkeletonBox className="h-3.5 w-20" /></td>
                     <td className="p-4"><SkeletonBox className="h-3.5 w-24" /></td>
-                    <td className="p-4"><SkeletonBox className="h-5 w-20 rounded-full" /></td>
                     <td className="p-4"><SkeletonBox className="h-3.5 w-16" /></td>
+                    <td className="p-4"><SkeletonBox className="h-5 w-20 rounded-full" /></td>
                     <td className="p-4 text-right"><SkeletonBox className="h-7 w-16 ml-auto rounded-lg" /></td>
                   </tr>
                 ))
@@ -177,12 +177,12 @@ export default function AdminOrdersPage() {
                     <td className="p-4 text-[#222222]">{o.shippingAddress?.name || o.guestName || 'Guest'}</td>
                     <td className="p-4 text-[#666666]">{new Date(o.createdAt).toLocaleDateString()}</td>
                     <td className="p-4 text-[#555555] uppercase font-medium">{o.paymentStatus}</td>
+                    <td className="p-4 font-bold text-black">Rs. {o.total.toLocaleString()}</td>
                     <td className="p-4">
                       <span className="px-2.5 py-0.5 rounded-full bg-[#f4f4f6] border border-[#e5e5e5] text-[#222222] uppercase text-[10px] font-medium">
                         {o.status.replace('_', ' ')}
                       </span>
                     </td>
-                    <td className="p-4 font-bold text-black">Rs. {o.total.toLocaleString()}</td>
                     <td className="p-4 text-right">
                       <Link
                         href={`/admin/orders/${o._id}`}

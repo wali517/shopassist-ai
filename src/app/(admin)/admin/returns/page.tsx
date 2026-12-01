@@ -7,6 +7,12 @@ import AdminPagination from '@/components/admin/AdminPagination';
 import { SkeletonBox } from '@/components/ui/Skeletons';
 import toast from 'react-hot-toast';
 
+function formatReturnStatus(status: string): string {
+  if (status === 'refunded') return 'Refund Complete';
+  if (status === 'rejected') return 'Reject';
+  return status;
+}
+
 export default function AdminReturnsPage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [returns, setReturns] = useState<any[]>([]);
@@ -81,7 +87,7 @@ export default function AdminReturnsPage() {
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-black">{r.returnNumber}</span>
                 <span className="px-2.5 py-0.5 rounded-full bg-[#f4f4f6] border border-[#e5e5e5] text-[#222222] uppercase text-[10px] font-medium">
-                  {r.status}
+                  {formatReturnStatus(r.status)}
                 </span>
               </div>
               <div className="text-[#444444]">
@@ -89,7 +95,7 @@ export default function AdminReturnsPage() {
               </div>
               <div className="text-[#666666]">{r.reason}</div>
               <div className="font-semibold text-black">
-                Rs. {r.refundAmount.toLocaleString()} ({r.refundStatus})
+                Rs. {r.refundAmount.toLocaleString()}
               </div>
               <input
                 value={notesById[r._id] || ''}
@@ -161,11 +167,11 @@ export default function AdminReturnsPage() {
                   <td className="p-4 text-[#444444]">{r.customerName || r.customerEmail}</td>
                   <td className="p-4 text-[#666666]">{r.reason}</td>
                   <td className="p-4 text-black font-medium">
-                    Rs. {r.refundAmount.toLocaleString()} ({r.refundStatus})
+                    Rs. {r.refundAmount.toLocaleString()}
                   </td>
                   <td className="p-4">
                     <span className="px-2.5 py-0.5 rounded-full bg-[#f4f4f6] border border-[#e5e5e5] text-[#222222] uppercase text-[10px] font-medium">
-                      {r.status}
+                      {formatReturnStatus(r.status)}
                     </span>
                   </td>
                   <td className="p-4">
