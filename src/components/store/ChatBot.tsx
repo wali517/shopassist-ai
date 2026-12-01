@@ -302,10 +302,12 @@ export default function ChatBot() {
                         Order Date: <strong className="text-black">{m.orderData.orderDate}</strong> · Payment:{' '}
                         <strong className="text-black uppercase">{m.orderData.paymentStatus}</strong>
                       </p>
-                      {m.orderData.refundReference && (
+                      {m.orderData.paymentStatus === 'refunded' && (
                         <p className="text-emerald-700">
-                          Refund Ref: <strong>{m.orderData.refundReference}</strong> (Rs.{' '}
-                          {(m.orderData.refundAmount || m.orderData.total).toLocaleString()})
+                          Refunded:{' '}
+                          <strong>
+                            Rs. {(m.orderData.refundAmount || m.orderData.total).toLocaleString()}
+                          </strong>
                         </p>
                       )}
                       {m.orderData.items?.length > 0 && (
@@ -362,15 +364,22 @@ export default function ChatBot() {
                           {m.returnData.status === 'pending' ? 'Pending Approval' : m.returnData.status}
                         </span>
                       </div>
-                      {m.returnData.refundReference ? (
-                        <p className="text-gray-600">
-                          Refund Ref: <strong className="text-black">{m.returnData.refundReference}</strong>
-                        </p>
-                      ) : (
-                        <p className="text-gray-600">
-                          Refund Status: <strong className="text-amber-800">Awaiting Admin Approval</strong>
-                        </p>
-                      )}
+                      <p className="text-gray-600">
+                        Refund Status:{' '}
+                        <strong
+                          className={
+                            m.returnData.status === 'pending' ? 'text-amber-800' : 'text-black'
+                          }
+                        >
+                          {m.returnData.status === 'refunded'
+                            ? 'Refund Complete'
+                            : m.returnData.status === 'rejected'
+                              ? 'Reject'
+                              : m.returnData.status === 'pending'
+                                ? 'Awaiting Admin Approval'
+                                : m.returnData.status}
+                        </strong>
+                      </p>
                       <p className="text-gray-600">
                         Amount: <strong className="text-black">Rs. {m.returnData.refundAmount.toLocaleString()}</strong>
                       </p>

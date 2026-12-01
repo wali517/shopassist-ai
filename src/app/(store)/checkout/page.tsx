@@ -172,7 +172,7 @@ function StripeCardOnlyForm({
             <CreditCard size={15} /> Card Details (Number · Expiry · CVC)
           </span>
           <span className="text-[11px] text-gray-500 flex items-center gap-1">
-            <Lock size={11} /> Encrypted by Stripe
+            <Lock size={11} /> Encrypted Card Payment
           </span>
         </div>
 
@@ -582,7 +582,7 @@ function CheckoutContent() {
                 >
                   <CreditCard size={18} />
                   <div>
-                    <p className="text-xs font-bold uppercase">Stripe Card</p>
+                    <p className="text-xs font-bold uppercase">Card Payment</p>
                     <p className="text-[11px] text-gray-500">Card Number, Exp &amp; CVC</p>
                   </div>
                 </button>
@@ -606,7 +606,7 @@ function CheckoutContent() {
 
             {paymentMethod === 'none' ? (
               <div className="p-4 border border-red-200 bg-red-50 rounded-xl text-xs text-red-700">
-                Both Stripe and Cash on Delivery are currently disabled in Admin Settings.
+                Online and cash payment options are currently disabled in Admin Settings.
               </div>
             ) : paymentMethod === 'stripe' ? (
               stripePromise ? (
@@ -626,15 +626,14 @@ function CheckoutContent() {
                 <div className="space-y-4">
                   <div className="p-4 border border-amber-200 bg-amber-50 rounded-xl text-xs text-amber-900 space-y-2">
                     <p className="font-bold flex items-center gap-1.5">
-                      <AlertCircle size={15} /> Stripe Publishable Key Required for Live Card Inputs
+                      <AlertCircle size={15} /> Card Payment Publishable Key Required
                     </p>
                     <p>
-                      Add your <code>NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_test_...</code> in{' '}
-                      <code>.env.local</code> or save it in{' '}
+                      Save your card payment publishable key in{' '}
                       <Link href="/admin/settings" className="underline font-semibold">
                         Admin Settings → Payments
                       </Link>{' '}
-                      to activate live Stripe Card Number / Expiry / CVC inputs.
+                      to activate live Card Number / Expiry / CVC inputs.
                     </p>
                   </div>
                   <button

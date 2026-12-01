@@ -62,8 +62,8 @@ function ReturnsContent() {
           <CheckCircle2 size={40} className="mx-auto text-emerald-700" />
           <h2 className="text-lg font-bold text-black">Return Request Created</h2>
           <p className="text-sm text-[#333333]">
-            Return Reference: <strong>{createdReturn.returnNumber}</strong> · Mock Refund Workflow:{' '}
-            <strong>{createdReturn.refundReference}</strong> (Rs. {createdReturn.refundAmount.toLocaleString()})
+            Return Reference: <strong>{createdReturn.returnNumber}</strong> · Refund Amount:{' '}
+            <strong>Rs. {createdReturn.refundAmount.toLocaleString()}</strong>
           </p>
           <p className="text-xs text-[#666666]">
             Your return request and refund workflow have been recorded in our order management system.

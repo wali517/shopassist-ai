@@ -572,7 +572,6 @@ function formatOrderSummary(
     orderNumber: order.orderNumber,
     status: order.status,
     paymentStatus: order.paymentStatus,
-    refundReference: order.refundReference,
     refundAmount: order.refundAmount,
     orderDate: new Date(order.createdAt).toDateString(),
     estimatedDelivery: order.estimatedDelivery
@@ -942,15 +941,22 @@ async function createReturnWorkflow(params: {
   if (order.status === 'return_requested') {
     const existingRet = await Return.findOne({ order: order._id }).lean();
     if (existingRet) {
+      const retStatusLabel =
+        existingRet.status === 'refunded'
+          ? 'Refund Complete'
+          : existingRet.status === 'rejected'
+            ? 'Reject'
+            : existingRet.status === 'pending'
+              ? 'Pending Admin Approval'
+              : existingRet.status.toUpperCase();
       return {
         eligible: true,
-        reasonMessage: `A return request (**${existingRet.returnNumber}**) is already active for order **${order.orderNumber}** with refund reference \`${existingRet.refundReference || 'pending'}\`.`,
+        reasonMessage: `A return & refund request (**${existingRet.returnNumber}**) is already active for order **${order.orderNumber}**.\n\n**Status:** ${retStatusLabel} · **Refund Amount:** Rs. ${existingRet.refundAmount.toLocaleString()} · **Payment:** \`${order.paymentStatus}\``,
         returnData: {
           returnNumber: existingRet.returnNumber,
           orderNumber: order.orderNumber,
           status: existingRet.status,
           refundAmount: existingRet.refundAmount,
-          refundReference: existingRet.refundReference,
           refundStatus: existingRet.refundStatus,
         },
       };
@@ -1035,7 +1041,7 @@ async function createReturnWorkflow(params: {
     messages: [
       {
         sender: 'ai',
-        content: `Return & refund request ${returnNumber} for Rs. ${order.total.toLocaleString()} submitted via AI Support. Pending Admin approval before ${order.paymentMethod === 'stripe' ? 'Stripe refund is issued' : 'refund is processed'}.`,
+        content: `Return & refund request ${returnNumber} for Rs. ${order.total.toLocaleString()} submitted via AI Support. Pending Admin approval before refund is processed.`,
         timestamp: new Date(),
       },
     ],
@@ -1055,7 +1061,7 @@ async function createReturnWorkflow(params: {
 
   return {
     eligible: true,
-    reasonMessage: `I've verified that order **${order.orderNumber}** was delivered ${daysSinceDelivery} days ago (within ${params.storeName}'s ${params.returnWindowDays}-day return policy) and submitted your request for **Admin approval**.\n\n**Return Request:** ${returnNumber} (**Pending Admin Approval**)\n**Refund Amount:** Rs. ${order.total.toLocaleString()} (${order.paymentMethod === 'stripe' && order.paymentStatus === 'paid' ? 'Stripe refund will be issued automatically once approved by Admin' : 'Will be processed once approved by Admin'})\n**Order Status:** \`${order.status}\` · **Payment:** \`${order.paymentStatus}\``,
+    reasonMessage: `I've verified that order **${order.orderNumber}** was delivered ${daysSinceDelivery} days ago (within ${params.storeName}'s ${params.returnWindowDays}-day return policy) and submitted your request for **Admin approval**.\n\n**Return Request:** ${returnNumber} (**Pending Admin Approval**)\n**Refund Amount:** Rs. ${order.total.toLocaleString()} (Will be processed once approved by Admin)\n**Order Status:** \`${order.status}\` · **Payment:** \`${order.paymentStatus}\``,
     returnData: {
       returnNumber,
       orderNumber: order.orderNumber,
@@ -1350,7 +1356,6 @@ Support Email: ${settings?.supportEmail || 'wecare@shopassistai.com'}
 Support Phone: ${settings?.supportPhone || '+92 (0)42 111-738-245'}
 HQ Address: ${settings?.address || 'Lahore, Pakistan'}
 Free Shipping Threshold: Rs.${settings?.freeShippingThreshold ?? 2000} (Standard Rs.${settings?.standardShippingCost ?? 200}, Express Rs.${settings?.expressShippingCost ?? 450})
-Payment Methods: ${settings?.stripeEnabled !== false ? 'Stripe Credit/Debit Cards (Visa & Mastercard)' : ''}${settings?.stripeEnabled !== false && settings?.codEnabled !== false ? ' and ' : ''}${settings?.codEnabled !== false ? 'Cash on Delivery (COD)' : ''}
 Active Promo Code: WELCOME10 (10% discount on cart/checkout)
 Return Window: ${settings?.returnWindowDays ?? 30} days (Fragrances and intimate apparel non-returnable unless damaged/defective)
 Active Categories: ${categories.map((c) => `${c.name} (/category/${c.slug})`).join(', ')}
@@ -1566,7 +1571,7 @@ export async function processAIChat(params: {
     !wantsAddressChange &&
     !wantsCancelAction &&
     (Boolean(detectedOrderNumber) ||
-      /\b(where is my order|show (?:me )?my order|track my order|track (?:an )?order|my order status|check (?:my )?order|order status|not arrived|has not arrived|delivery status|when will my order|my shipment|my package)\b/i.test(
+      /\b(where is my order|show (?:me )?my order|track my order|track (?:an )?order|my order status|check (?:my )?order|order status|not arrived|has not arrived|delivery status|when will my order|my shipment|my package|payment status|refund status|is my refund|has my refund|check (?:my )?(?:payment|refund)|was (?:my|the) payment)\b/i.test(
         lower
       ) ||
       (/\bcheck it\b/i.test(lower) && Boolean(params.orderNumberContext)));
@@ -1931,9 +1936,7 @@ export async function processAIChat(params: {
     if (orderDoc.status === 'cancelled' || orderDoc.status === 'refunded') {
       const refreshed = await Order.findById(orderDoc._id).populate('items.product', 'name slug images').lean();
       return {
-        reply: `Order **${orderDoc.orderNumber}** is already **${orderDoc.status.toUpperCase()}** (Payment: **${orderDoc.paymentStatus.toUpperCase()}**)${
-          orderDoc.refundReference ? ` with refund reference **${orderDoc.refundReference}**` : ''
-        }.`,
+        reply: `Order **${orderDoc.orderNumber}** is already **${orderDoc.status.toUpperCase()}** (Payment: **${orderDoc.paymentStatus.toUpperCase()}**).`,
         intent: 'order_tracking',
         sources: [{ type: 'order', title: `Order ${orderDoc.orderNumber}`, url: `/track-order?order=${orderDoc.orderNumber}` }],
         actionsTaken: [`track_order:${orderDoc.orderNumber}`],
@@ -1965,11 +1968,7 @@ export async function processAIChat(params: {
     if (existingPending) {
       const refreshed = await Order.findById(orderDoc._id).populate('items.product', 'name slug images').lean();
       return {
-        reply: `A cancellation & refund request (**${existingPending.returnNumber}**) for Order **${orderDoc.orderNumber}** is already **pending Admin approval**.${
-          orderDoc.paymentMethod === 'stripe' && orderDoc.paymentStatus === 'paid'
-            ? ' Once approved by Admin, your Stripe refund will be issued automatically.'
-            : ''
-        }`,
+        reply: `A cancellation & refund request (**${existingPending.returnNumber}**) for Order **${orderDoc.orderNumber}** is already **pending Admin approval**. Once approved by Admin, your refund will be updated on your order.`,
         intent: 'order_tracking',
         sources: [{ type: 'order', title: `Order ${orderDoc.orderNumber}`, url: `/track-order?order=${orderDoc.orderNumber}` }],
         actionsTaken: [`cancel_request_pending:${orderDoc.orderNumber}`],
@@ -1979,7 +1978,6 @@ export async function processAIChat(params: {
           orderNumber: orderDoc.orderNumber,
           status: existingPending.status,
           refundAmount: existingPending.refundAmount,
-          refundReference: existingPending.refundReference,
           refundStatus: existingPending.refundStatus,
         },
         followUpSuggestions: ['Track my order', 'Browse Ready to Wear'],
@@ -2006,11 +2004,11 @@ export async function processAIChat(params: {
         condition: 'unopened',
       })),
       reason: `Order cancellation & refund requested via AI Support: ${msg}`,
-      description: `Pre-dispatch cancellation request submitted via AI Support — awaiting Admin approval before Stripe refund/cancellation.`,
+      description: `Pre-dispatch cancellation request submitted via AI Support — awaiting Admin approval.`,
       status: 'pending',
       refundAmount: orderDoc.total,
       refundStatus: 'pending',
-      refundMethod: orderDoc.paymentMethod || 'stripe',
+      refundMethod: orderDoc.paymentMethod || 'online',
       initiatedByAI: true,
       statusHistory: [
         {
@@ -2042,7 +2040,7 @@ export async function processAIChat(params: {
       messages: [
         {
           sender: 'ai',
-          content: `Customer requested cancellation & refund for Order ${orderDoc.orderNumber} (Rs. ${orderDoc.total.toLocaleString()}). Request ${cancelReqNumber} is awaiting Admin approval before Stripe refund is issued.`,
+          content: `Customer requested cancellation & refund for Order ${orderDoc.orderNumber} (Rs. ${orderDoc.total.toLocaleString()}). Request ${cancelReqNumber} is awaiting Admin approval.`,
           timestamp: new Date(),
         },
       ],
@@ -2053,11 +2051,7 @@ export async function processAIChat(params: {
     actionsTaken.push('notify_support_team');
 
     return {
-      reply: `Your cancellation & refund request (**${cancelReqNumber}**) for Order **${orderDoc.orderNumber}** has been submitted for **Admin approval**.\n\n**Order Status:** \`${orderDoc.status}\` · **Payment Status:** \`${orderDoc.paymentStatus}\`\n${
-        orderDoc.paymentMethod === 'stripe' && orderDoc.paymentStatus === 'paid'
-          ? 'Your **Stripe refund** will be processed automatically as soon as an admin approves this cancellation.'
-          : 'Our admin team will review and confirm your cancellation shortly.'
-      }`,
+      reply: `Your cancellation & refund request (**${cancelReqNumber}**) for Order **${orderDoc.orderNumber}** has been submitted for **Admin approval**.\n\n**Order Status:** \`${orderDoc.status}\` · **Payment Status:** \`${orderDoc.paymentStatus}\`\nOur admin team will review your request and update the refund status once approved.`,
       intent: 'order_tracking',
       sources: [{ type: 'order', title: `Order ${orderDoc.orderNumber}`, url: `/track-order?order=${orderDoc.orderNumber}` }],
       actionsTaken,
@@ -2116,6 +2110,16 @@ export async function processAIChat(params: {
     }
 
     const summary = formatOrderSummary(order);
+    const latestReturn = await Return.findOne({ order: order._id }).sort({ createdAt: -1 }).lean();
+    const returnStatusText = latestReturn
+      ? latestReturn.status === 'refunded'
+        ? 'Refund Complete'
+        : latestReturn.status === 'rejected'
+          ? 'Reject'
+          : latestReturn.status === 'pending'
+            ? 'Pending Admin Approval'
+            : latestReturn.status.toUpperCase()
+      : '';
     actionsTaken.push(`track_order:${order.orderNumber}`);
     sources.push({
       type: 'order',
@@ -2134,7 +2138,7 @@ export async function processAIChat(params: {
     if (summary.paymentStatus === 'failed') {
       const declineNote =
         [...(order.statusHistory || [])].reverse().find((h) => /declined|failed/i.test(h.note || ''))?.note ||
-        'Card payment was declined or not completed.';
+        'Payment was declined or not completed.';
       reply =
         `Status for Order **${summary.orderNumber}** (Ordered: ${summary.orderDate}):\n\n` +
         `**Order Status:** ${summary.status.toUpperCase()} · **Payment Status:** PAYMENT FAILED\n` +
@@ -2145,29 +2149,27 @@ export async function processAIChat(params: {
       reply =
         `Order **${summary.orderNumber}** (Ordered: ${summary.orderDate}) is **CANCELLED**.\n\n` +
         `**Payment Status:** ${summary.paymentStatus.toUpperCase()}${
-          summary.refundReference
-            ? ` · **Stripe Refund Ref:** \`${summary.refundReference}\` (Rs. ${(
-                summary.refundAmount || summary.total
-              ).toLocaleString()})`
+          summary.paymentStatus === 'refunded'
+            ? ` · **Refund Amount:** Rs. ${(summary.refundAmount || summary.total).toLocaleString()}`
             : ''
-        }\n` +
+        }${latestReturn ? ` · **Refund Status:** ${returnStatusText}` : ''}\n` +
         `**Items:** ${itemsSummary} (**Total:** Rs. ${summary.total.toLocaleString()})`;
     } else if (summary.status === 'refunded') {
       reply =
         `Order **${summary.orderNumber}** (Ordered: ${summary.orderDate}) has been **REFUNDED**.\n\n` +
-        `**Payment Status:** ${summary.paymentStatus.toUpperCase()}${
-          summary.refundReference
-            ? ` · **Stripe Refund Ref:** \`${summary.refundReference}\` (Rs. ${(
-                summary.refundAmount || summary.total
-              ).toLocaleString()})`
-            : ''
-        }\n` +
+        `**Payment Status:** ${summary.paymentStatus.toUpperCase()} · **Refund Amount:** Rs. ${(
+          summary.refundAmount ||
+          latestReturn?.refundAmount ||
+          summary.total
+        ).toLocaleString()}${latestReturn ? ` · **Refund Status:** ${returnStatusText}` : ''}\n` +
         `**Items:** ${itemsSummary} (**Total:** Rs. ${summary.total.toLocaleString()})`;
     } else if (summary.status === 'return_requested') {
       reply =
         `Order **${summary.orderNumber}** (Ordered: ${summary.orderDate}) has an active **RETURN REQUESTED**.\n\n` +
         `**Payment Status:** ${summary.paymentStatus.toUpperCase()}${
-          summary.refundReference ? ` · **Refund Ref:** \`${summary.refundReference}\`` : ''
+          latestReturn
+            ? ` · **Return:** ${latestReturn.returnNumber} (${returnStatusText}) · **Refund Amount:** Rs. ${latestReturn.refundAmount.toLocaleString()}`
+            : ''
         }\n` +
         `**Items:** ${itemsSummary} (**Total:** Rs. ${summary.total.toLocaleString()})\n` +
         `**Courier & Tracking:** ${summary.carrier || 'TCS Express'} (${summary.trackingNumber || 'N/A'})`;
@@ -2323,22 +2325,37 @@ export async function processAIChat(params: {
         ? `**Eligibility for ${contextProd.name}:** Apparel items can be returned or exchanged within **${returnWindowDays} days** of delivery as long as they remain unworn, unwashed, and with original tags attached.\n\n`
         : '';
     infoSections.push(
-      `${productNote}**Return, Exchange & Refund Policy (${returnWindowDays}-Day Window):**\n• Eligible items may be returned or exchanged within **${returnWindowDays} days** of delivery (unworn, unwashed, original tags & packaging intact).\n• **Exceptions:** Fragrances and intimate apparel are **non-returnable** unless received damaged or defective.\n• **Refund Timeline:** Approved **Stripe card** refunds process automatically once approved by Admin (typically **5–7 business days** to your card); **COD** orders refund via bank transfer or store credit.\n• Share your **Order Number** right here in chat and I will verify eligibility and submit your request for Admin approval.`
+      `${productNote}**Return, Exchange & Refund Policy (${returnWindowDays}-Day Window):**\n• Eligible items may be returned or exchanged within **${returnWindowDays} days** of delivery (unworn, unwashed, original tags & packaging intact).\n• **Exceptions:** Fragrances and intimate apparel are **non-returnable** unless received damaged or defective.\n• Share your **Order Number** right here in chat and I will check your order & refund status or submit your request for Admin approval.`
     );
     if (rp) infoPolicies.push(rp);
     if (rfp) infoPolicies.push(rfp);
   }
 
   if (wantsPaymentInfo) {
-    const stripeOn = liveCtx.settings?.stripeEnabled !== false;
-    const codOn = liveCtx.settings?.codEnabled !== false;
-    const methods = [
-      stripeOn ? '**Credit / Debit Cards via Stripe** (Visa & Mastercard — encrypted, never stored on our servers)' : '',
-      codOn ? '**Cash on Delivery (COD)** nationwide across Pakistan' : '',
-    ]
-      .filter(Boolean)
-      .join('\n• ');
-    infoSections.push(`**Accepted Payment Methods:**\n• ${methods || 'Contact customer care for payment options.'}`);
+    const orderForPayment = await lookupOrder(activeOrderContext, params.userId, params.userEmail);
+    if (orderForPayment) {
+      const latestRet = await Return.findOne({ order: orderForPayment._id }).sort({ createdAt: -1 }).lean();
+      const retLabel = latestRet
+        ? latestRet.status === 'refunded'
+          ? 'Refund Complete'
+          : latestRet.status === 'rejected'
+            ? 'Reject'
+            : latestRet.status === 'pending'
+              ? 'Pending Admin Approval'
+              : latestRet.status.toUpperCase()
+        : null;
+      infoSections.push(
+        `**Payment & Refund Status for Order ${orderForPayment.orderNumber}:**\n• **Order Status:** ${orderForPayment.status.toUpperCase()}\n• **Payment Status:** ${orderForPayment.paymentStatus.toUpperCase()}\n• **Order Total:** Rs. ${orderForPayment.total.toLocaleString()}${
+          latestRet
+            ? `\n• **Refund Request:** ${latestRet.returnNumber} (${retLabel}) — Rs. ${latestRet.refundAmount.toLocaleString()}`
+            : ''
+        }`
+      );
+    } else {
+      infoSections.push(
+        `Please share your **Order Number** (for example \`SA-2026-1001\`) and I will check your live payment and refund status right away.`
+      );
+    }
     const pp = allDbPolicies.find((p) => p.id === 'faq-2');
     if (pp) infoPolicies.push(pp);
   }
@@ -2567,7 +2584,7 @@ STRICT RULES:
 2. For product prices, stock, sizes, colors, shipping rates, promo code (WELCOME10), size chart measurements, return/refund policies, or contact info: cite ONLY verified facts from LIVE STORE CONTEXT above.
 3. If the customer asks for a product, occasion, or budget, pick up to 4 real in-stock products from LIVE STORE PRODUCT CATALOG matching their need & budget and put their exact slugs in "matchedProductSlugs". If zero items genuinely fit, keep "matchedProductSlugs": [] and explain honestly.
 4. For any policy, shipping, return, refund, sizing, payment, or FAQ question, include the relevant policy id(s) from [id:...] in "policyIds" and reference the policy section title in "reply".
-5. NEVER claim an AI-requested refund or cancellation is refunded immediately; explain that Admin approval is required before Stripe processes the refund. Do NOT output bare /returns links; handle return/refund requests directly in chat, and if you ever include any URL/link, write a complete clickable markdown link like [Label](/full-path).`,
+5. NEVER mention "Stripe", payment processor names, how payments are received, how refunds are processed, or any refund reference IDs. For payment or refund questions, only report the verified order/payment/refund status and amounts. Do NOT output bare /returns links; handle return/refund requests directly in chat, and if you ever include any URL/link, write a complete clickable markdown link like [Label](/full-path).`,
         },
         ...(params.history || []).slice(-6).map((h) => ({
           role: h.role as 'user' | 'assistant',
@@ -2627,7 +2644,8 @@ STRICT RULES:
 
         const aiText = (parsedJson?.reply || rawContent)
           .trim()
-          .replace(/\bMongoDB\b/gi, 'our store system');
+          .replace(/\bMongoDB\b/gi, 'our store system')
+          .replace(/\bStripe\b/gi, 'online payment');
 
         let matchedList: LiveProductRecord[] = [];
         if (Array.isArray(parsedJson?.matchedProductSlugs)) {

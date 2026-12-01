@@ -136,7 +136,7 @@ function TrackOrderContent() {
         notifyStoreSync('ai');
         toast.success(
           json.refunded
-            ? `Order cancelled & automatic Stripe refund issued (${json.refundReference})`
+            ? 'Order cancelled & refund processed!'
             : 'Order cancelled and cancellation email dispatched!'
         );
       } else {
@@ -156,7 +156,7 @@ function TrackOrderContent() {
         title="Cancel Order?"
         message={
           order?.paymentMethod === 'stripe' && order?.paymentStatus === 'paid'
-            ? `Cancel order ${order.orderNumber}? Your Stripe payment of Rs. ${order.total.toLocaleString()} will be refunded automatically.`
+            ? `Cancel order ${order.orderNumber}? Your payment of Rs. ${order.total.toLocaleString()} will be refunded.`
             : `Are you sure you want to cancel order ${order?.orderNumber || ''}?`
         }
         confirmLabel="Cancel Order"
@@ -220,12 +220,12 @@ function TrackOrderContent() {
               <h2 className="text-lg font-bold text-black">{order.orderNumber}</h2>
               <p className="text-xs text-gray-500">
                 Order Date: {new Date(order.createdAt).toDateString()} · Payment:{' '}
-                <strong className="uppercase">{order.paymentMethod} ({order.paymentStatus})</strong> · Carrier:{' '}
+                <strong className="uppercase">{order.paymentStatus}</strong> · Carrier:{' '}
                 {order.trackingCarrier || 'TCS Express'} · Tracking: <strong>{order.trackingNumber || 'Pending'}</strong>
               </p>
-              {order.refundReference && (
+              {order.paymentStatus === 'refunded' && (
                 <p className="text-xs text-emerald-700 font-semibold mt-0.5">
-                  Stripe Refund Ref: {order.refundReference} (Rs. {(order.refundAmount || order.total).toLocaleString()})
+                  Refunded: Rs. {(order.refundAmount || order.total).toLocaleString()}
                 </p>
               )}
             </div>

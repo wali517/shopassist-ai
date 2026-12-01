@@ -217,7 +217,6 @@ export default function AccountPage() {
                     <div>
                       <p className="text-sm font-bold text-black">{r.returnNumber}</p>
                       <p className="text-xs text-gray-500">Order {r.orderNumber} · Reason: {r.reason}</p>
-                      {r.refundReference && <p className="text-xs text-emerald-700 mt-1">Refund Ref: {r.refundReference}</p>}
                     </div>
                     <div className="text-right">
                       <span className="px-2.5 py-1 rounded-full bg-gray-100 text-xs font-bold uppercase">{r.status}</span>
