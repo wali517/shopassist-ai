@@ -9,6 +9,8 @@ export interface IUser extends Document {
   role: 'customer' | 'admin';
   phone?: string;
   isActive: boolean;
+  resetPasswordToken?: string;
+  resetPasswordExpires?: Date;
   addresses: {
     _id: mongoose.Types.ObjectId;
     label: string;
@@ -40,6 +42,8 @@ const UserSchema = new Schema<IUser>(
     role: { type: String, enum: ['customer', 'admin'], default: 'customer' },
     phone: { type: String, default: '' },
     isActive: { type: Boolean, default: true },
+    resetPasswordToken: { type: String, select: false },
+    resetPasswordExpires: { type: Date, select: false },
     addresses: [AddressSchema],
   },
   { timestamps: true }

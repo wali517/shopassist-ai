@@ -480,10 +480,10 @@ function extractOrderNumber(text: string): string | null {
   if (fullMatch) return fullMatch[0];
   const bareDigitsMatch = text
     .trim()
-    .match(/^(?:order\s*(?:#|number|no\.?|id)?\s*[:#-]?\s*|#)?(\d{4,6})[.?!]*$/i);
+    .match(/^(?:my\s+)?(?:order\s*(?:#|number|num|no\.?|id)?\s*(?:is|was|:|#|-)?\s*|#)?(\d{4,6})[.?!]*$/i);
   if (bareDigitsMatch) return bareDigitsMatch[1];
   const contextualDigitsMatch = text.match(
-    /\b(?:order|cancel|return|refund|track|check)\s+(?:number|no\.?|id|#)?\s*[:#-]?\s*(\d{4,6})\b/i
+    /\b(?:order|cancel|return|refund|track|check)\s+(?:number|num|no\.?|id|#)?\s*(?:is|was|:|#|-)?\s*(\d{4,6})\b/i
   );
   return contextualDigitsMatch ? contextualDigitsMatch[1] : null;
 }
@@ -625,11 +625,21 @@ function toProductCard(p: LiveProductRecord): AIProductCard {
 
 function resolveReferencedProductFromHistory(
   products: LiveProductRecord[],
-  history?: { role: 'user' | 'assistant'; content: string }[]
+  history?: ChatHistoryItem[]
 ): LiveProductRecord | null {
   if (!history || history.length === 0) return null;
   for (let i = history.length - 1; i >= 0; i--) {
-    const contentLower = history[i].content.toLowerCase();
+    const item = history[i];
+    const acts = item.actionsTaken || [];
+    if (
+      item.role === 'assistant' &&
+      (acts.includes('general_unconfigured_llm') ||
+        acts.includes('general_accurate_reply') ||
+        acts.includes('catalog_positive_alternatives'))
+    ) {
+      continue;
+    }
+    const contentLower = item.content.toLowerCase();
     for (const p of products) {
       if (contentLower.includes(p.name.toLowerCase()) || contentLower.includes(p.sku.toLowerCase())) {
         return p;
@@ -1233,8 +1243,7 @@ function tryUnitConversion(text: string): string | null {
 
 function answerDeterministicGeneralQuestion(
   msg: string,
-  storeName: string,
-  featuredName?: string
+  storeName: string
 ): { reply: string; isFactualOrGreeting: boolean } {
   const q = msg.toLowerCase().trim();
 
@@ -1302,9 +1311,8 @@ function answerDeterministicGeneralQuestion(
     };
   }
 
-  const hasKeyHint = featuredName ? ` (such as **${featuredName}**)` : '';
   return {
-    reply: `I can help you with **${storeName}** product availability and recommendations${hasKeyHint}, order tracking, delivery address updates, returns & refunds, and shipping policies. What would you like help with today?`,
+    reply: `I'd be happy to help you! At **${storeName}**, you can ask me about our **Ready to Wear**, **Unstitched**, **WEST**, and **Fragrances** collections, product prices and availability, order tracking, delivery address updates, returns & refunds, or shipping policies. What are you looking for today?`,
     isFactualOrGreeting: false,
   };
 }
@@ -1503,14 +1511,15 @@ export async function processAIChat(params: {
   const returnWindowDays = liveCtx.settings?.returnWindowDays ?? 30;
   const rawOrderCandidate = extractOrderNumber(msg) || null;
   let detectedOrderNumber = rawOrderCandidate;
-  if (rawOrderCandidate && /^\d{4,6}$/.test(rawOrderCandidate)) {
-    const matchedOrderDoc = await Order.findOne({
-      orderNumber: new RegExp(`-${rawOrderCandidate}$`, 'i'),
-    })
-      .select('orderNumber')
-      .lean();
+  let resolvedOrderExists = false;
+  if (rawOrderCandidate) {
+    const orderQuery = /^\d{4,6}$/.test(rawOrderCandidate)
+      ? { orderNumber: new RegExp(`-${rawOrderCandidate}$`, 'i') }
+      : { orderNumber: new RegExp(`^${rawOrderCandidate}$`, 'i') };
+    const matchedOrderDoc = await Order.findOne(orderQuery).select('orderNumber').lean();
     if (matchedOrderDoc?.orderNumber) {
       detectedOrderNumber = matchedOrderDoc.orderNumber;
+      resolvedOrderExists = true;
     }
   }
   const activeOrderContext = detectedOrderNumber || params.orderNumberContext || null;
@@ -1524,7 +1533,7 @@ export async function processAIChat(params: {
 
   const isBareOrderCode =
     Boolean(detectedOrderNumber) &&
-    /^(?:order\s*(?:#|number|no\.?|id)?\s*[:#-]?\s*|#)?(?:SA-\d{4}-\d{3,6}|\d{4,6})[.?!]*$/i.test(
+    /^(?:my\s+)?(?:order\s*(?:#|number|num|no\.?|id)?\s*(?:is|was|:|#|-)?\s*|#)?(?:SA-\d{4}-\d{3,6}|\d{4,6})[.?!]*$/i.test(
       lower.trim()
     );
 
@@ -1670,6 +1679,9 @@ export async function processAIChat(params: {
   const catalogQueryPhrasing =
     /\b(do you (have|sell|carry|offer)|what (products|items|suits|clothes|dresses|fragrances|sizes|colors)|show\s+(?:me|ready to wear|unstitched|west|fragrances?|perfumes?|khaddar|velvet|coats?|blazers?|suits?|shirts?|dresses?|items?|products?|highest|higher|lowest|lower|cheapest|most expensive|all)|(?:highest|higher|lowest|lower|cheapest|most expensive)\s+(?:pric(?:e|ed|es)\s+)?(?:product|products|item|items|suit|suits|fragrance|fragrances|outfit|outfits)|is .*\b(?:available|in stock)\b|price of|how much (is|are|for)|anything under|under \$|below \$|above \$|over \$|between \$|\$\s*\d+|usd\s*\d+)\b/i;
 
+  const nonCatalogRetailTerms =
+    /\b(shoes?|sneakers?|heels?|sandals?|boots?|flats?|loafers?|slippers?|footwear|bags?|handbags?|purses?|clutches?|totes?|backpacks?|wallets?|jewelry|jewellery|earrings?|necklaces?|bracelets?|rings?|watches?|sunglasses?|glasses?|eyewear|makeup|cosmetics?|lipstick|foundation|skincare|lotion|mens?|men's|boys?|kids?|children|baby|bedding|bedsheets?|curtains?|towels?|electronics?|laptops?|phones?|hoodies?|t-?shirts?|jeans)\b/i;
+
   const isWebsiteRelated =
     wantsHuman ||
     wantsReturnAction ||
@@ -1681,6 +1693,7 @@ export async function processAIChat(params: {
     storeCatalogTerms.test(lower) ||
     storeActionTerms.test(lower) ||
     catalogQueryPhrasing.test(lower) ||
+    nonCatalogRetailTerms.test(lower) ||
     (/\b(it|this|this product|that|first one|second one)\b/i.test(lower) &&
       /\b(price|cost|size|sizes|color|colors|stock|available|availability|material|detail|more)\b/i.test(lower) &&
       Boolean(activePageProduct || resolveReferencedProductFromHistory(liveCtx.products, params.history)));
@@ -2151,8 +2164,20 @@ export async function processAIChat(params: {
     };
   }
 
-  // --- BARE ORDER CODE WITHOUT PRIOR CONTEXT: ASK WHAT THEY WANT TO DO (DO NOT EXPOSE ORDER DETAILS YET) ---
+  // --- BARE ORDER CODE WITHOUT PRIOR CONTEXT: VERIFY IN MONGODB, DO NOT EXPOSE ORDER DETAILS YET ---
   if (isBareOrderCode && sequenceOrderIntent === 'none' && detectedOrderNumber) {
+    if (!resolvedOrderExists) {
+      actionsTaken.push(`order_not_found:${detectedOrderNumber}`);
+      return {
+        reply: `I couldn't find an order matching **${detectedOrderNumber}** in our store records. Please double-check your order number (for example \`SA-2026-1001\`) and share it again.`,
+        intent: 'order_tracking',
+        sources: [],
+        actionsTaken,
+        followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
+        escalated: false,
+        resolved: false,
+      };
+    }
     actionsTaken.push(`awaiting_order_intent:${detectedOrderNumber}`);
     return {
       reply: `I've noted Order **${detectedOrderNumber}**. What would you like me to help you with — **check its status**, **update the delivery address**, **request a return/refund**, or **cancel the order**?`,
@@ -2484,6 +2509,24 @@ export async function processAIChat(params: {
   }
 
   // C. Product / Price / Attribute Search
+  const isAmbiguousProductCheck =
+    !activePageProduct &&
+    /\bis (?:this|the) (?:product|item) available\b/i.test(lower) &&
+    !resolveReferencedProductFromHistory(liveCtx.products, params.history);
+
+  if (isAmbiguousProductCheck) {
+    actionsTaken.push('awaiting_product_name_for_availability');
+    return {
+      reply: `I'd be happy to check availability for you! Please share the **product name** (for example, a Khaddar suit, Velvet outfit, WEST coat, or Fragrance), or open any product page and ask me directly.`,
+      intent: 'product_recommendation',
+      sources: [{ type: 'product', title: `${storeName} Product Catalog`, url: '/products' }],
+      actionsTaken,
+      followUpSuggestions: ['Show Ready to Wear', 'Show Fragrances', 'Show Special Offers'],
+      escalated: false,
+      resolved: false,
+    };
+  }
+
   const asksSpecificDetails = /\b(how much|price|cost|what size|what sizes|what color|what colors|material|fabric|details|tell me about|is .*\b(?:in stock|available))\b/i.test(lower);
 
   if (catalogResult.matches.length > 0) {
@@ -2556,8 +2599,7 @@ export async function processAIChat(params: {
   }
 
   // D-fast. Pure math, unit conversion, date, or greeting (<5ms)
-  const featuredFirst = liveCtx.products[0]?.name;
-  const quickGeneral = answerDeterministicGeneralQuestion(msg, storeName, featuredFirst);
+  const quickGeneral = answerDeterministicGeneralQuestion(msg, storeName);
   if (quickGeneral.isFactualOrGreeting) {
     actionsTaken.push('general_accurate_reply');
     sources.push({ type: 'faq', title: `${storeName} Assistant`, url: '/faq' });
@@ -2801,10 +2843,13 @@ STRICT RULES:
     actionsTaken.push('catalog_positive_alternatives');
     sources.push({ type: 'product', title: `${storeName} Product Catalog`, url: '/products' });
 
+    const requestedOtherTerm = lower.match(nonCatalogRetailTerms)?.[0];
     return {
-      reply: budget
-        ? `We have great in-stock styles starting from **$${minPrice.toLocaleString()}** across ${catNames}! Here are our closest options near your **$${budget.toLocaleString()}** budget:`
-        : `We'd love to help you find the right piece! Our collections across ${catNames} start from **$${minPrice.toLocaleString()}** — here are some popular in-stock picks you can explore right now:`,
+      reply: requestedOtherTerm
+        ? `Thank you for asking! We don't currently carry **${requestedOtherTerm}** at **${storeName}** — our store specializes in ${catNames} (starting from **$${minPrice.toLocaleString()}**). Here are some popular in-stock pieces you might love:`
+        : budget
+          ? `We have great in-stock styles starting from **$${minPrice.toLocaleString()}** across ${catNames}! Here are our closest options near your **$${budget.toLocaleString()}** budget:`
+          : `Thank you for checking with us! Our collections across ${catNames} start from **$${minPrice.toLocaleString()}** — here are some popular in-stock picks you can explore right now:`,
       intent: 'product_recommendation',
       sources,
       actionsTaken,

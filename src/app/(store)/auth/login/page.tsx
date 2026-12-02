@@ -95,9 +95,17 @@ export default function LoginPage() {
             />
 
             <div className="w-full">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1.5">
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444]">
+                  Password
+                </label>
+                <Link
+                  href="/auth/forgot-password"
+                  className="text-[11px] font-semibold text-[#555555] hover:text-black underline underline-offset-4"
+                >
+                  Forgot Password?
+                </Link>
+              </div>
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
