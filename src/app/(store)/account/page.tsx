@@ -9,7 +9,7 @@ import Breadcrumb from '@/components/store/Breadcrumb';
 import OrderCard from '@/components/store/OrderCard';
 import Input from '@/components/ui/Input';
 import { AdminDetailSkeleton } from '@/components/ui/Skeletons';
-import { getTabSession, clearTabSession } from '@/lib/tabAuth';
+import { getTabSession, markTabSession, clearTabSession } from '@/lib/tabAuth';
 import toast from 'react-hot-toast';
 
 interface Address {
@@ -28,6 +28,7 @@ export default function AccountPage() {
   const [tab, setTab] = useState<'orders' | 'profile' | 'addresses' | 'returns' | 'security'>('orders');
 
   const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [addresses, setAddresses] = useState<Address[]>([]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -35,7 +36,7 @@ export default function AccountPage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [returns, setReturns] = useState<any[]>([]);
   const [passwords, setPasswords] = useState({ currentPassword: '', newPassword: '', confirm: '' });
-  const [newAddr, setNewAddr] = useState<Address>({ label: 'Home', street: '', city: 'Lahore', province: 'Punjab', postalCode: '' });
+  const [newAddr, setNewAddr] = useState<Address>({ label: 'Home', street: '', city: 'New York', province: 'NY', postalCode: '10001' });
 
   useEffect(() => {
     const tab = getTabSession();
@@ -66,6 +67,7 @@ export default function AccountPage() {
       .then(([prof, ord, ret]) => {
         if (prof.data) {
           setName(prof.data.name || '');
+          setEmail(prof.data.email || '');
           setPhone(prof.data.phone || '');
           setAddresses(prof.data.addresses || []);
         }
@@ -80,11 +82,17 @@ export default function AccountPage() {
     const res = await fetch('/api/account/profile', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, phone }),
+      body: JSON.stringify({ name, email, phone }),
     });
     const j = await res.json();
-    if (j.success) toast.success('Profile saved to MongoDB');
-    else toast.error(j.error || 'Failed');
+    if (j.success) {
+      if (j.data) {
+        setName(j.data.name || name);
+        setEmail(j.data.email || email);
+        markTabSession('customer', j.data.email || email, j.data.name || name);
+      }
+      toast.success('Profile updated');
+    } else toast.error(j.error || 'Failed');
   };
 
   const addAddress = async (e: React.FormEvent) => {
@@ -98,7 +106,7 @@ export default function AccountPage() {
     const j = await res.json();
     if (j.success) {
       setAddresses(j.data.addresses || updated);
-      setNewAddr({ label: 'Home', street: '', city: 'Lahore', province: 'Punjab', postalCode: '' });
+      setNewAddr({ label: 'Home', street: '', city: 'New York', province: 'NY', postalCode: '10001' });
       toast.success('Address added');
     }
   };
@@ -132,7 +140,7 @@ export default function AccountPage() {
     });
     const j = await res.json();
     if (j.success) {
-      toast.success('Password updated in MongoDB!');
+      toast.success('Password updated!');
       setPasswords({ currentPassword: '', newPassword: '', confirm: '' });
     } else {
       toast.error(j.error || 'Failed to update password');
@@ -153,8 +161,8 @@ export default function AccountPage() {
 
       <div className="py-6 flex flex-wrap items-center justify-between gap-4 border-b border-[#e5e5e5] mb-8">
         <div>
-          <h1 className="sapphire-section-heading text-2xl">Welcome, {session.user.name}</h1>
-          <p className="text-xs text-[#666666] mt-0.5">{session.user.email}</p>
+          <h1 className="sapphire-section-heading text-2xl">Welcome, {name || session.user.name}</h1>
+          <p className="text-xs text-[#666666] mt-0.5">{email || session.user.email}</p>
         </div>
         <button
           onClick={() => {
@@ -220,7 +228,7 @@ export default function AccountPage() {
                     </div>
                     <div className="text-right">
                       <span className="px-2.5 py-1 rounded-full bg-gray-100 text-xs font-bold uppercase">{r.status}</span>
-                      <p className="text-sm font-bold text-black mt-1">Rs. {r.refundAmount.toLocaleString()}</p>
+                      <p className="text-sm font-bold text-black mt-1">${r.refundAmount.toLocaleString()}</p>
                     </div>
                   </div>
                 ))
@@ -232,7 +240,7 @@ export default function AccountPage() {
             <form onSubmit={saveProfile} className="border border-[#e5e5e5] rounded-xl p-6 bg-white space-y-4 max-w-lg">
               <h2 className="text-sm font-bold uppercase tracking-wider">Profile Information</h2>
               <Input label="Full Name" value={name} onChange={(e) => setName(e.target.value)} required />
-              <Input label="Email Address" value={session.user.email || ''} disabled />
+              <Input label="Email Address" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
               <Input label="Phone Number" value={phone} onChange={(e) => setPhone(e.target.value)} />
               <button type="submit" className="sapphire-btn-primary">Save Changes</button>
             </form>

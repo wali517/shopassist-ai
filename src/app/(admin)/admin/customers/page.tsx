@@ -61,7 +61,7 @@ export default function AdminCustomersPage() {
               </div>
               <div className="flex items-center justify-between gap-2 pt-1">
                 <div className="text-xs text-[#444444]">
-                  {c.orderCount} orders · <strong className="text-black">Rs. {(c.totalSpent || 0).toLocaleString()}</strong>
+                  {c.orderCount} orders · <strong className="text-black">${(c.totalSpent || 0).toLocaleString()}</strong>
                 </div>
                 <Link
                   href={`/admin/customers/${c._id}`}
@@ -106,7 +106,7 @@ export default function AdminCustomersPage() {
                   <td className="p-4 text-[#444444]">{c.email}</td>
                   <td className="p-4 text-[#444444]">{c.orderCount}</td>
                   <td className="p-4 text-black font-semibold">
-                    Rs. {(c.totalSpent || 0).toLocaleString()}
+                    ${(c.totalSpent || 0).toLocaleString()}
                   </td>
                   <td className="p-4">
                     <span

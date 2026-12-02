@@ -184,11 +184,11 @@ export default function ProductCard({
         </p>
         <div className="flex items-center gap-2">
           <span className={`text-[14px] font-medium leading-[16px] ${isDiscounted ? 'text-[#d22b2b]' : 'text-black'}`}>
-            Rs.{product.price.toLocaleString()}
+            ${product.price.toLocaleString()}
           </span>
           {isDiscounted && (
             <span className="text-[12px] text-[#999999] line-through">
-              Rs.{product.comparePrice!.toLocaleString()}
+              ${product.comparePrice!.toLocaleString()}
             </span>
           )}
         </div>

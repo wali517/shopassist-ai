@@ -57,8 +57,8 @@ export async function POST(request: NextRequest) {
     }
 
     const settings = await StoreSettings.findOne({ key: 'global' }).lean();
-    const threshold = settings?.freeShippingThreshold ?? 2000;
-    const stdShipping = settings?.standardShippingCost ?? 200;
+    const threshold = settings?.freeShippingThreshold ?? 75;
+    const stdShipping = settings?.standardShippingCost ?? 5;
     const shippingCost = subtotal >= threshold ? 0 : stdShipping;
     const discount = couponCode?.toUpperCase() === 'WELCOME10' ? Math.round(subtotal * 0.1) : 0;
     const total = Math.max(0, subtotal + shippingCost - discount);
@@ -87,8 +87,8 @@ export async function POST(request: NextRequest) {
       status: 'pending',
       paymentStatus: 'pending',
       paymentMethod: 'stripe',
-      trackingNumber: `TCS-PK-${Math.floor(1000000 + Math.random() * 9000000)}`,
-      trackingCarrier: 'TCS Express',
+      trackingNumber: `UPS-US-${Math.floor(1000000 + Math.random() * 9000000)}`,
+      trackingCarrier: 'UPS Express',
       trackingUrl: `/track-order?order=${orderNumber}`,
       notes,
       estimatedDelivery: addDays(new Date(), 5),

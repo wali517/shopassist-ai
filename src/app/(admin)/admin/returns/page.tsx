@@ -96,14 +96,14 @@ export default function AdminReturnsPage() {
               </div>
               <div className="text-[#666666]">{r.reason}</div>
               <div className="font-semibold text-black">
-                Rs. {r.refundAmount.toLocaleString()}
+                ${r.refundAmount.toLocaleString()}
               </div>
               <input
                 value={notesById[r._id] || ''}
                 onChange={(e) =>
                   setNotesById((prev) => ({ ...prev, [r._id]: e.target.value }))
                 }
-                placeholder="Optional reply note for email..."
+                placeholder="Optional note for email..."
                 className="w-full bg-white border border-[#e5e5e5] hover:border-black rounded-lg px-3 py-2 text-xs text-black outline-none transition-colors"
               />
               <div className="grid grid-cols-3 gap-2 pt-1">
@@ -168,7 +168,7 @@ export default function AdminReturnsPage() {
                   <td className="p-4 text-[#444444]">{r.customerName || r.customerEmail}</td>
                   <td className="p-4 text-[#666666]">{r.reason}</td>
                   <td className="p-4 text-black font-medium">
-                    Rs. {r.refundAmount.toLocaleString()}
+                    ${r.refundAmount.toLocaleString()}
                   </td>
                   <td className="p-4">
                     <span className="px-2.5 py-0.5 rounded-full bg-[#f4f4f6] border border-[#e5e5e5] text-[#222222] uppercase text-[10px] font-medium">
@@ -182,7 +182,7 @@ export default function AdminReturnsPage() {
                         onChange={(e) =>
                           setNotesById((prev) => ({ ...prev, [r._id]: e.target.value }))
                         }
-                        placeholder="Optional reply note for email..."
+                        placeholder="Optional note for email..."
                         className="w-44 bg-white border border-[#e5e5e5] hover:border-black rounded-md px-2.5 py-1 text-[11px] text-black outline-none transition-colors"
                       />
                       <div className="flex justify-end gap-1.5">

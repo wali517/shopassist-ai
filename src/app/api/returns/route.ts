@@ -166,7 +166,7 @@ export async function POST(request: NextRequest) {
       messages: [
         {
           sender: 'user',
-          content: `Return request ${returnNumber} created for Rs. ${refundAmount.toLocaleString()}. Reason: ${reason}. ${description || ''}`,
+          content: `Return request ${returnNumber} created for $${refundAmount.toLocaleString()}. Reason: ${reason}. ${description || ''}`,
           timestamp: new Date(),
         },
       ],

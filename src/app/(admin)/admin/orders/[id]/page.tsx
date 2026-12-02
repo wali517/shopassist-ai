@@ -16,7 +16,7 @@ export default function AdminOrderDetailPage() {
   const [status, setStatus] = useState('');
   const [paymentStatus, setPaymentStatus] = useState('');
   const [trackingNumber, setTrackingNumber] = useState('');
-  const [trackingCarrier, setTrackingCarrier] = useState('TCS Express');
+  const [trackingCarrier, setTrackingCarrier] = useState('UPS Express');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
@@ -31,7 +31,7 @@ export default function AdminOrderDetailPage() {
           setStatus(j.data.status);
           setPaymentStatus(j.data.paymentStatus);
           setTrackingNumber(j.data.trackingNumber || '');
-          setTrackingCarrier(j.data.trackingCarrier || 'TCS Express');
+          setTrackingCarrier(j.data.trackingCarrier || 'UPS Express');
         }
       });
   };
@@ -234,7 +234,7 @@ export default function AdminOrderDetailPage() {
             <input
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="e.g. Dispatched via TCS Express"
+              placeholder="e.g. Dispatched via UPS Express"
               className="w-full bg-white border border-[#d4d4d4] rounded-[10px] px-3 py-2.5 text-black focus:border-black outline-none"
             />
           </div>
@@ -277,7 +277,7 @@ export default function AdminOrderDetailPage() {
           )}
           {order.refundReference && (
             <p className="text-emerald-700">
-              <strong className="text-emerald-800">Refund Ref:</strong> {order.refundReference} (Rs.{' '}
+              <strong className="text-emerald-800">Refund Ref:</strong> {order.refundReference} (${' '}
               {(order.refundAmount || order.total).toLocaleString()})
             </p>
           )}
@@ -289,13 +289,13 @@ export default function AdminOrderDetailPage() {
                   {item.name} ({item.size}) &times; {item.quantity}
                 </span>
                 <span className="text-black font-semibold">
-                  Rs. {(item.price * item.quantity).toLocaleString()}
+                  ${(item.price * item.quantity).toLocaleString()}
                 </span>
               </div>
             ))}
             <div className="pt-2 border-t border-[#efefef] flex justify-between text-black font-bold text-sm">
               <span>Total</span>
-              <span>Rs. {order.total.toLocaleString()}</span>
+              <span>${order.total.toLocaleString()}</span>
             </div>
           </div>
         </div>

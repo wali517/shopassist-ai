@@ -246,12 +246,12 @@ export default function ProductDetailClient({
                     discountPct > 0 ? 'text-[#d22b2b]' : 'text-black'
                   }`}
                 >
-                  Rs.{product.price.toLocaleString()}
+                  ${product.price.toLocaleString()}
                 </span>
                 {discountPct > 0 && product.comparePrice && (
                   <>
                     <span className="text-[14px] text-neutral-400 line-through">
-                      Rs.{product.comparePrice.toLocaleString()}
+                      ${product.comparePrice.toLocaleString()}
                     </span>
                     <span className="text-[11px] font-semibold text-[#d22b2b] uppercase">
                       Save {discountPct}%

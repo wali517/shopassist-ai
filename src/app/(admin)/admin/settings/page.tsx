@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Save, Mail, Lock, CreditCard, Bot, Store, LayoutTemplate } from 'lucide-react';
 import { notifyStoreSync } from '@/lib/sync';
+import { markTabSession } from '@/lib/tabAuth';
 import AdminPagination from '@/components/admin/AdminPagination';
 import { AdminDetailSkeleton } from '@/components/ui/Skeletons';
 import toast from 'react-hot-toast';
@@ -19,6 +20,7 @@ export default function AdminSettingsPage() {
   const [emailLogs, setEmailLogs] = useState<any[]>([]);
   const [emailPage, setEmailPage] = useState(1);
   const [emailPageSize, setEmailPageSize] = useState(20);
+  const [adminEmail, setAdminEmail] = useState('');
   const [passwords, setPasswords] = useState({ current: '', next: '', confirm: '' });
 
   const reloadAdminSettingsAndLogs = async () => {
@@ -26,7 +28,10 @@ export default function AdminSettingsPage() {
       fetch('/api/settings', { cache: 'no-store' }).then((r) => r.json()),
       fetch('/api/emails', { cache: 'no-store' }).then((r) => r.json()),
     ]);
-    if (s.data) setSettings(s.data);
+    if (s.data) {
+      setSettings(s.data);
+      if (s.data.adminEmail) setAdminEmail(s.data.adminEmail);
+    }
     if (e.data) setEmailLogs(e.data);
   };
 
@@ -36,7 +41,10 @@ export default function AdminSettingsPage() {
       fetch('/api/storefront', { cache: 'no-store' }).then((r) => r.json()),
       fetch('/api/emails', { cache: 'no-store' }).then((r) => r.json()),
     ]).then(([s, sf, e]) => {
-      if (s.data) setSettings(s.data);
+      if (s.data) {
+        setSettings(s.data);
+        if (s.data.adminEmail) setAdminEmail(s.data.adminEmail);
+      }
       if (sf.data) setStorefront(sf.data);
       if (e.data) setEmailLogs(e.data);
     });
@@ -81,8 +89,15 @@ export default function AdminSettingsPage() {
 
   const changeAdminPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (passwords.next !== passwords.confirm) {
+    if (passwords.next && passwords.next !== passwords.confirm) {
       toast.error('Passwords do not match');
+      return;
+    }
+    const emailChanged =
+      adminEmail.trim().toLowerCase() &&
+      adminEmail.trim().toLowerCase() !== (settings?.adminEmail || '').toLowerCase();
+    if (!passwords.next && !emailChanged) {
+      toast.error('Enter a new email or new password to update');
       return;
     }
     const res = await fetch('/api/settings', {
@@ -90,15 +105,21 @@ export default function AdminSettingsPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         adminCurrentPassword: passwords.current,
-        adminNewPassword: passwords.next,
+        ...(emailChanged ? { adminNewEmail: adminEmail.trim().toLowerCase() } : {}),
+        ...(passwords.next ? { adminNewPassword: passwords.next } : {}),
       }),
     });
     const j = await res.json();
     if (j.success) {
-      toast.success('Admin password updated!');
+      toast.success('Admin credentials updated!');
+      if (j.adminEmail) {
+        setAdminEmail(j.adminEmail);
+        setSettings((prev: Record<string, unknown>) => ({ ...prev, adminEmail: j.adminEmail }));
+        markTabSession('admin', j.adminEmail, j.adminName);
+      }
       setPasswords({ current: '', next: '', confirm: '' });
     } else {
-      toast.error(j.error || 'Password update failed');
+      toast.error(j.error || 'Credentials update failed');
     }
   };
 
@@ -213,28 +234,39 @@ export default function AdminSettingsPage() {
           className="bg-white border border-[#e5e5e5] rounded-2xl p-6 space-y-4 max-w-md text-sm shadow-xs"
         >
           <h2 className="text-black font-semibold text-sm uppercase tracking-wider">
-            Admin Panel Password Setting
+            Admin Account &amp; Password Settings
           </h2>
+          <div>
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1">
+              Admin Email
+            </label>
+            <input
+              type="email"
+              required
+              placeholder="Admin Email"
+              value={adminEmail}
+              onChange={(e) => setAdminEmail(e.target.value)}
+              className="w-full bg-white border border-[#d4d4d4] rounded-[10px] px-3.5 py-2.5 text-black focus:border-black outline-none"
+            />
+          </div>
           <input
             type="password"
             required
-            placeholder="Current Password"
+            placeholder="Current Password (required to save changes)"
             value={passwords.current}
             onChange={(e) => setPasswords({ ...passwords, current: e.target.value })}
             className="w-full bg-white border border-[#d4d4d4] rounded-[10px] px-3.5 py-2.5 text-black focus:border-black outline-none"
           />
           <input
             type="password"
-            required
             minLength={6}
-            placeholder="New Password"
+            placeholder="New Password (optional if only changing email)"
             value={passwords.next}
             onChange={(e) => setPasswords({ ...passwords, next: e.target.value })}
             className="w-full bg-white border border-[#d4d4d4] rounded-[10px] px-3.5 py-2.5 text-black focus:border-black outline-none"
           />
           <input
             type="password"
-            required
             placeholder="Confirm New Password"
             value={passwords.confirm}
             onChange={(e) => setPasswords({ ...passwords, confirm: e.target.value })}
@@ -352,7 +384,7 @@ export default function AdminSettingsPage() {
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1">
-                    Free Shipping Threshold (Rs.)
+                    Free Shipping Threshold ($)
                   </label>
                   <input
                     type="number"
@@ -365,7 +397,7 @@ export default function AdminSettingsPage() {
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1">
-                    Standard Shipping (Rs.)
+                    Standard Shipping ($)
                   </label>
                   <input
                     type="number"

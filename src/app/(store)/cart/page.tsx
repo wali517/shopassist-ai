@@ -58,7 +58,7 @@ export default function CartPage() {
                   <p className="text-xs text-[#666666] mt-1">
                     Size: {item.size} {item.color ? `· ${item.color}` : ''}
                   </p>
-                  <p className="text-sm font-bold text-black mt-2">Rs. {item.price.toLocaleString()}</p>
+                  <p className="text-sm font-bold text-black mt-2">${item.price.toLocaleString()}</p>
 
                   <div className="flex items-center gap-4 mt-3">
                     <div className="inline-flex items-center border border-gray-300 rounded-[6px] h-8">
@@ -82,7 +82,7 @@ export default function CartPage() {
                   </div>
                 </div>
                 <div className="text-right font-bold text-sm text-black hidden sm:block">
-                  Rs. {(item.price * item.quantity).toLocaleString()}
+                  ${(item.price * item.quantity).toLocaleString()}
                 </div>
               </div>
             ))}
@@ -113,21 +113,21 @@ export default function CartPage() {
               <div className="space-y-2.5 text-sm pt-2">
                 <div className="flex justify-between text-[#444444]">
                   <span>Subtotal</span>
-                  <span>Rs. {subtotal.toLocaleString()}</span>
+                  <span>${subtotal.toLocaleString()}</span>
                 </div>
                 {discount > 0 && (
                   <div className="flex justify-between text-emerald-700 font-medium">
                     <span>Promo ({appliedCoupon})</span>
-                    <span>-Rs. {discount.toLocaleString()}</span>
+                    <span>-${discount.toLocaleString()}</span>
                   </div>
                 )}
                 <div className="flex justify-between text-[#444444]">
                   <span>Shipping</span>
-                  <span>{shipping === 0 ? 'FREE' : `Rs. ${shipping.toLocaleString()}`}</span>
+                  <span>{shipping === 0 ? 'FREE' : `$${shipping.toLocaleString()}`}</span>
                 </div>
                 <div className="flex justify-between text-base font-bold text-black pt-3 border-t border-gray-200">
                   <span>Total</span>
-                  <span>Rs. {total.toLocaleString()}</span>
+                  <span>${total.toLocaleString()}</span>
                 </div>
               </div>
 

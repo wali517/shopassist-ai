@@ -89,7 +89,7 @@ export default function AccountOrderDetailPage() {
         title="Cancel Order?"
         message={
           order.paymentMethod === 'stripe' && order.paymentStatus === 'paid'
-            ? `Cancel order ${order.orderNumber}? Your Stripe payment of Rs. ${order.total.toLocaleString()} will be refunded automatically.`
+            ? `Cancel order ${order.orderNumber}? Your Stripe payment of $${order.total.toLocaleString()} will be refunded automatically.`
             : `Are you sure you want to cancel order ${order.orderNumber}?`
         }
         confirmLabel="Cancel Order"
@@ -138,7 +138,7 @@ export default function AccountOrderDetailPage() {
                 <p className="font-semibold text-black">{item.name}</p>
                 <p className="text-gray-500">Size: {item.size} × {item.quantity}</p>
               </div>
-              <span className="text-xs font-bold">Rs. {(item.price * item.quantity).toLocaleString()}</span>
+              <span className="text-xs font-bold">${(item.price * item.quantity).toLocaleString()}</span>
             </div>
           ))}
         </div>
@@ -150,7 +150,7 @@ export default function AccountOrderDetailPage() {
             <p className="text-emerald-700"><strong>Refund Reference:</strong> {order.refundReference}</p>
           )}
           <p><strong>Address:</strong> {order.shippingAddress.street}, {order.shippingAddress.city}</p>
-          <p className="text-base font-bold pt-2 border-t">Total: Rs. {order.total.toLocaleString()}</p>
+          <p className="text-base font-bold pt-2 border-t">Total: ${order.total.toLocaleString()}</p>
         </div>
       </div>
     </div>

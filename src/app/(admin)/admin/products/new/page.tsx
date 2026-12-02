@@ -151,7 +151,7 @@ export default function NewProductPage() {
           </div>
           <div>
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1.5">
-              Price (Rs.) *
+              Price ($) *
             </label>
             <input
               required

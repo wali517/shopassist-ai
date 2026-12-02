@@ -220,7 +220,7 @@ export default function Footer() {
                 </svg>
               </a>
               <a
-                href="https://www.instagram.com/sapphirepakistan/"
+                href="https://www.instagram.com/shopassistai/"
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Instagram"
@@ -239,7 +239,7 @@ export default function Footer() {
                 </svg>
               </a>
               <a
-                href="https://www.youtube.com/c/SapphirePakistan"
+                href="https://www.youtube.com/c/ShopAssistAI"
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="YouTube"

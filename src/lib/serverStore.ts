@@ -48,9 +48,9 @@ export const getServerStoreBootstrap = unstable_cache(
       supportEmail: settingsDoc?.supportEmail || '',
       supportPhone: settingsDoc?.supportPhone || '',
       address: settingsDoc?.address || '',
-      freeShippingThreshold: settingsDoc?.freeShippingThreshold ?? 2000,
-      standardShippingCost: settingsDoc?.standardShippingCost ?? 200,
-      expressShippingCost: settingsDoc?.expressShippingCost ?? 450,
+      freeShippingThreshold: settingsDoc?.freeShippingThreshold ?? 75,
+      standardShippingCost: settingsDoc?.standardShippingCost ?? 5,
+      expressShippingCost: settingsDoc?.expressShippingCost ?? 15,
       returnWindowDays: settingsDoc?.returnWindowDays ?? 30,
       stripeEnabled: settingsDoc?.stripeEnabled ?? true,
       stripePublishableKey:

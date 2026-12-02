@@ -59,7 +59,7 @@ export default function OrderCard({ order }: OrderCardProps) {
                 Qty {item.quantity} {item.size ? `· Size ${item.size}` : ''}
               </p>
             </div>
-            <p className="text-xs font-bold text-black">Rs. {(item.price * item.quantity).toLocaleString()}</p>
+            <p className="text-xs font-bold text-black">${(item.price * item.quantity).toLocaleString()}</p>
           </div>
         ))}
       </div>
@@ -73,7 +73,7 @@ export default function OrderCard({ order }: OrderCardProps) {
           )}
         </div>
         <div className="flex items-center gap-4">
-          <span className="text-sm font-bold text-black">Total: Rs. {order.total.toLocaleString()}</span>
+          <span className="text-sm font-bold text-black">Total: ${order.total.toLocaleString()}</span>
           <Link
             href={`/account/orders/${order._id}`}
             className="px-3.5 py-1.5 rounded-[8px] border border-black text-[11px] font-semibold uppercase tracking-wider hover:bg-black hover:text-white transition-colors"

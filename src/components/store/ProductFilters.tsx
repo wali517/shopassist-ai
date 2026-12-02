@@ -72,7 +72,7 @@ export default function ProductFilters({ categories, values, onChange, onReset }
       {/* Price */}
       <div className="border-b border-[#e5e5e5] pb-4">
         <button onClick={() => toggle('price')} className="w-full flex items-center justify-between py-1 text-xs font-semibold uppercase tracking-wider text-black">
-          Price (PKR)
+          Price (USD)
           <ChevronDown size={14} className={`transition-transform ${openSections.price ? 'rotate-180' : ''}`} />
         </button>
         {openSections.price && (

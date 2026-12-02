@@ -108,7 +108,7 @@ const OrderSchema = new Schema<IOrder>(
     },
     paymentMethod: { type: String, default: 'stripe' },
     trackingNumber: { type: String },
-    trackingCarrier: { type: String, default: 'TCS Express' },
+    trackingCarrier: { type: String, default: 'UPS Express' },
     trackingUrl: { type: String },
     stripeSessionId: { type: String },
     stripePaymentIntentId: { type: String },

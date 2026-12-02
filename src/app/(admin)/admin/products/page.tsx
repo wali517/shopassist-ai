@@ -194,7 +194,7 @@ export default function AdminProductsPage() {
                       {p.category?.name || 'Uncategorized'} · {p.sku}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 mt-1.5">
-                      <span className="text-xs font-bold text-black">Rs. {p.price.toLocaleString()}</span>
+                      <span className="text-xs font-bold text-black">${p.price.toLocaleString()}</span>
                       <span
                         className={`text-[11px] font-semibold ${
                           p.stock === 0 ? 'text-red-600' : p.stock <= 5 ? 'text-amber-600' : 'text-emerald-700'
@@ -299,7 +299,7 @@ export default function AdminProductsPage() {
                       </div>
                     </td>
                     <td className="p-4 text-[#444444]">{p.category?.name || '—'}</td>
-                    <td className="p-4 text-black font-semibold">Rs. {p.price.toLocaleString()}</td>
+                    <td className="p-4 text-black font-semibold">${p.price.toLocaleString()}</td>
                     <td className="p-4">
                       <span
                         className={

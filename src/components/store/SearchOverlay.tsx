@@ -188,7 +188,7 @@ export default function SearchOverlay() {
                           {product.category?.name || product.colors?.[0] || 'ShopAssist AI'}
                         </p>
                         <p className="text-[12px] font-semibold text-black mt-1">
-                          Rs.{product.price.toLocaleString()}
+                          ${product.price.toLocaleString()}
                         </p>
                       </div>
                     </Link>
@@ -228,7 +228,7 @@ export default function SearchOverlay() {
                       {product.name}
                     </p>
                     <p className="text-[12px] font-semibold text-black mt-0.5">
-                      Rs.{product.price.toLocaleString()}
+                      ${product.price.toLocaleString()}
                     </p>
                   </Link>
                 ))}

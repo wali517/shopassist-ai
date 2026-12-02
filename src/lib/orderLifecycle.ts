@@ -1,7 +1,7 @@
-import Order, { IOrder } from '@/lib/models/Order';
+import { IOrder } from '@/lib/models/Order';
 import Product from '@/lib/models/Product';
 import Return from '@/lib/models/Return';
-import { getStripeClient, refundStripePaymentIntent } from '@/lib/stripe';
+import { refundStripePaymentIntent } from '@/lib/stripe';
 import { sendOrderConfirmationEmail, sendOrderTrackingEmail, sendPaymentFailedEmail } from '@/lib/email';
 
 function extractCustomerTarget(order: IOrder): { email?: string; name: string } {
@@ -14,7 +14,7 @@ function extractCustomerTarget(order: IOrder): { email?: string; name: string } 
   return { email, name };
 }
 
-export async function restoreOrderStock(order: IOrder) {
+async function restoreOrderStock(order: IOrder) {
   for (const item of order.items) {
     if (item.product) {
       await Product.findByIdAndUpdate(item.product, { $inc: { stock: item.quantity } });
@@ -158,7 +158,7 @@ export async function refundOrderPayment(params: {
     order.statusHistory.push({
       status: nextStatus,
       timestamp: new Date(),
-      note: refundNote || `Payment refunded (Rs. ${refundAmt.toLocaleString()}) by ${actor}`,
+      note: refundNote || `Payment refunded ($${refundAmt.toLocaleString()}) by ${actor}`,
     });
   }
 
@@ -262,7 +262,7 @@ export async function cancelAndRefundOrder(params: {
   const { email, name } = extractCustomerTarget(order);
   if (sendEmail && email) {
     const emailNote = refunded
-      ? `${cancelReason}. Automatic Stripe refund issued (Ref: ${refundReference}, Amount: Rs. ${(
+      ? `${cancelReason}. Automatic Stripe refund issued (Ref: ${refundReference}, Amount: $${(
           order.refundAmount || order.total
         ).toLocaleString()}).`
       : cancelReason;
@@ -282,17 +282,4 @@ export async function cancelAndRefundOrder(params: {
     refundNote,
     emailStatus,
   };
-}
-
-export async function verifyLiveStripePaymentStatus(paymentIntentId: string) {
-  const stripe = await getStripeClient();
-  return stripe.paymentIntents.retrieve(paymentIntentId);
-}
-
-export async function findOrderByNumberOrId(idOrNum: string) {
-  return Order.findOne(
-    /^[0-9a-fA-F]{24}$/.test(idOrNum)
-      ? { _id: idOrNum }
-      : { orderNumber: new RegExp(`^${idOrNum}$`, 'i') }
-  );
 }

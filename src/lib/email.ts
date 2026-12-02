@@ -59,7 +59,7 @@ export async function resolveSmtpConfig() {
     smtpFrom,
     storeName: settings?.storeName || 'ShopAssist AI',
     supportEmail: settings?.supportEmail || 'wecare@shopassistai.com',
-    supportPhone: settings?.supportPhone || '+92 (0)42 111-738-245',
+    supportPhone: settings?.supportPhone || '+1 (212) 555-0194',
     isReady: Boolean(smtpUser && smtpPass),
   };
 }
@@ -254,7 +254,7 @@ export async function sendOrderConfirmationEmail(order: {
   const itemsHtml = order.items
     .map(
       (i) =>
-        `<tr><td style="padding:6px 0;border-bottom:1px solid #eee;">${escapeHtml(i.name)}${i.size ? ` (${escapeHtml(i.size)})` : ''} × ${i.quantity}</td><td style="padding:6px 0;border-bottom:1px solid #eee;text-align:right;">Rs. ${(i.price * i.quantity).toLocaleString()}</td></tr>`
+        `<tr><td style="padding:6px 0;border-bottom:1px solid #eee;">${escapeHtml(i.name)}${i.size ? ` (${escapeHtml(i.size)})` : ''} × ${i.quantity}</td><td style="padding:6px 0;border-bottom:1px solid #eee;text-align:right;">$${(i.price * i.quantity).toLocaleString()}</td></tr>`
     )
     .join('');
 
@@ -273,7 +273,7 @@ export async function sendOrderConfirmationEmail(order: {
         }</p>
         <table style="width:100%;border-collapse:collapse;margin-top:12px;">
           ${itemsHtml}
-          <tr><td style="padding-top:10px;"><strong>Total</strong></td><td style="padding-top:10px;text-align:right;"><strong>Rs. ${order.total.toLocaleString()}</strong></td></tr>
+          <tr><td style="padding-top:10px;"><strong>Total</strong></td><td style="padding-top:10px;text-align:right;"><strong>$${order.total.toLocaleString()}</strong></td></tr>
         </table>
       </div>
       <a class="btn" href="${appUrl}/track-order?order=${encodeURIComponent(order.orderNumber)}">Track Your Order</a>
@@ -306,7 +306,7 @@ export async function sendOrderTrackingEmail(order: {
       <p>Hi ${escapeHtml(order.customerName)},</p>
       <div class="box">
         <p style="margin:0 0 6px;"><strong>Status:</strong> ${escapeHtml(order.status.toUpperCase())}</p>
-        ${order.trackingNumber ? `<p style="margin:0 0 6px;"><strong>Tracking Number:</strong> ${escapeHtml(order.trackingNumber)} (${escapeHtml(order.carrier || 'TCS Express')})</p>` : ''}
+        ${order.trackingNumber ? `<p style="margin:0 0 6px;"><strong>Tracking Number:</strong> ${escapeHtml(order.trackingNumber)} (${escapeHtml(order.carrier || 'UPS Express')})</p>` : ''}
         ${order.note ? `<p style="margin:0;"><strong>Details:</strong> ${escapeHtml(order.note)}</p>` : ''}
       </div>
       <a class="btn" href="${appUrl}/track-order?order=${encodeURIComponent(order.orderNumber)}">View Live Tracking</a>
@@ -330,7 +330,7 @@ export async function sendPaymentFailedEmail(params: {
     subtitle: `We could not process payment for order ${params.orderNumber}.`,
     bodyHtml: `
       <p>Hi ${escapeHtml(params.customerName)},</p>
-      <p>Your recent card transaction of <strong>Rs. ${params.total.toLocaleString()}</strong> did not go through. No amount was captured.</p>
+      <p>Your recent card transaction of <strong>$${params.total.toLocaleString()}</strong> did not go through. No amount was captured.</p>
       <a class="btn" href="${appUrl}/checkout">Try Checkout Again</a>
     `,
   });
@@ -360,7 +360,7 @@ export async function sendReturnEmail(params: {
         <p style="margin:0 0 6px;"><strong>Return Reference:</strong> ${escapeHtml(params.returnNumber)}</p>
         <p style="margin:0 0 6px;"><strong>Order Number:</strong> ${escapeHtml(params.orderNumber)}</p>
         <p style="margin:0 0 6px;"><strong>Status:</strong> ${escapeHtml(params.status === 'refunded' ? 'REFUNDED' : params.status === 'rejected' ? 'REJECT' : params.status === 'approved' ? 'APPROVED' : params.status.toUpperCase())}</p>
-        <p style="margin:0 0 6px;"><strong>Refund Amount:</strong> Rs. ${params.refundAmount.toLocaleString()}</p>
+        <p style="margin:0 0 6px;"><strong>Refund Amount:</strong> $${params.refundAmount.toLocaleString()}</p>
         ${params.adminNote ? `<div class="reply-box"><strong>Admin Response:</strong><br/>${escapeHtml(params.adminNote)}</div>` : ''}
       </div>
     `,

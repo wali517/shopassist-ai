@@ -264,7 +264,7 @@ function AdminAIChatFullContent() {
                   {relatedOrder.orderNumber}
                 </Link>
                 <p className="text-[#555555] mt-0.5 capitalize">
-                  {relatedOrder.status.replace(/_/g, ' ')} · Rs. {relatedOrder.total.toLocaleString()}
+                  {relatedOrder.status.replace(/_/g, ' ')} · ${relatedOrder.total.toLocaleString()}
                 </p>
               </div>
             ) : (

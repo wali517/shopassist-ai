@@ -63,7 +63,7 @@ function ReturnsContent() {
           <h2 className="text-lg font-bold text-black">Return Request Created</h2>
           <p className="text-sm text-[#333333]">
             Return Reference: <strong>{createdReturn.returnNumber}</strong> · Refund Amount:{' '}
-            <strong>Rs. {createdReturn.refundAmount.toLocaleString()}</strong>
+            <strong>${createdReturn.refundAmount.toLocaleString()}</strong>
           </p>
           <p className="text-xs text-[#666666]">
             Your return request and refund workflow have been recorded in our order management system.

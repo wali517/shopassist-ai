@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import connectDB from '@/lib/mongodb';
 import StoreSettings from '@/lib/models/StoreSettings';
 import User from '@/lib/models/User';
-import { getAdminFromRequest } from '@/lib/adminAuth';
+import { getAdminFromRequest, signAdminToken } from '@/lib/adminAuth';
 import { ensureSeeded } from '@/lib/seed';
 import { resolveSmtpConfig } from '@/lib/email';
 
@@ -36,6 +36,8 @@ export async function GET(request: NextRequest) {
         stripeSecretConfigured: Boolean(process.env.STRIPE_SECRET_KEY || hasDbStripeSecret),
         stripePublishableKey:
           settings?.stripePublishableKey || process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || '',
+        adminEmail: admin.email,
+        adminName: admin.name,
       },
     });
   } catch (error) {
@@ -53,8 +55,8 @@ export async function PUT(request: NextRequest) {
     await connectDB();
     const body = await request.json();
 
-    // Handle admin password change if requested
-    if (body.adminNewPassword) {
+    // Handle admin email and/or password change if requested
+    if (body.adminNewPassword || body.adminNewEmail) {
       if (!body.adminCurrentPassword) {
         return NextResponse.json({ success: false, error: 'Current admin password is required' }, { status: 400 });
       }
@@ -66,12 +68,44 @@ export async function PUT(request: NextRequest) {
       if (!valid) {
         return NextResponse.json({ success: false, error: 'Current password is incorrect' }, { status: 400 });
       }
-      if (body.adminNewPassword.length < 6) {
-        return NextResponse.json({ success: false, error: 'New password must be at least 6 characters' }, { status: 400 });
+      if (body.adminNewEmail) {
+        const nextEmail = String(body.adminNewEmail).trim().toLowerCase();
+        if (!/^\S+@\S+\.\S+$/.test(nextEmail)) {
+          return NextResponse.json({ success: false, error: 'Please enter a valid email address' }, { status: 400 });
+        }
+        if (nextEmail !== adminUser.email) {
+          const emailTaken = await User.exists({ email: nextEmail, _id: { $ne: adminUser._id } });
+          if (emailTaken) {
+            return NextResponse.json({ success: false, error: 'Email address is already in use' }, { status: 400 });
+          }
+          adminUser.email = nextEmail;
+        }
       }
-      adminUser.password = body.adminNewPassword;
+      if (body.adminNewPassword) {
+        if (body.adminNewPassword.length < 6) {
+          return NextResponse.json({ success: false, error: 'New password must be at least 6 characters' }, { status: 400 });
+        }
+        adminUser.password = body.adminNewPassword;
+      }
       await adminUser.save();
-      return NextResponse.json({ success: true, message: 'Admin password updated in MongoDB' });
+      const refreshedToken = signAdminToken({
+        id: adminUser._id.toString(),
+        email: adminUser.email,
+        name: adminUser.name,
+        role: 'admin',
+      });
+      const res = NextResponse.json({
+        success: true,
+        message: 'Admin credentials updated',
+        adminEmail: adminUser.email,
+        adminName: adminUser.name,
+      });
+      res.cookies.set('admin_token', refreshedToken, {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+      });
+      return res;
     }
 
     const {

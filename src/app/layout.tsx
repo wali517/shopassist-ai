@@ -1,7 +1,23 @@
 import type { Metadata, Viewport } from 'next';
+import { Montserrat, Cormorant_Garamond } from 'next/font/google';
 import CustomToaster from '@/components/ui/CustomToaster';
 import Providers from '@/components/providers/Providers';
 import './globals.css';
+
+const montserrat = Montserrat({
+  subsets: ['latin'],
+  weight: ['300', '400', '500', '600', '700'],
+  variable: '--font-montserrat',
+  display: 'swap',
+});
+
+const cormorant = Cormorant_Garamond({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  style: ['normal', 'italic'],
+  variable: '--font-cormorant',
+  display: 'swap',
+});
 
 export const viewport: Viewport = {
   width: 'device-width',
@@ -74,10 +90,10 @@ const ORGANIZATION_SCHEMA = {
   name: 'ShopAssist AI',
   url: '/',
   description:
-    'Contemporary Pakistani fashion and lifestyle online store featuring ShopAssist AI smart shopping guidance, high-quality fabric, and curated collections.',
+    'Contemporary US fashion and lifestyle online store featuring ShopAssist AI smart shopping guidance, high-quality fabric, and curated collections.',
   foundingDate: '2014',
   logo: '/shopassist-logo.svg',
-  telephone: '92(0)42 111-738-245',
+  telephone: '+1 (212) 555-0194',
   contactPoint: {
     '@type': 'ContactPoint',
     contactType: 'Customer Service',
@@ -85,12 +101,11 @@ const ORGANIZATION_SCHEMA = {
   },
   address: {
     '@type': 'PostalAddress',
-    streetAddress:
-      '1.5-Km, Defence Road, Bhobtian Chowk, Off Raiwind Road, Opposite The University of Lahore',
-    addressLocality: 'Lahore',
-    addressRegion: 'Punjab',
-    postalCode: '54000',
-    addressCountry: { '@type': 'Country', name: 'PK' },
+    streetAddress: '350 Fifth Avenue, Suite 4200',
+    addressLocality: 'New York',
+    addressRegion: 'NY',
+    postalCode: '10118',
+    addressCountry: { '@type': 'Country', name: 'US' },
   },
 };
 
@@ -100,15 +115,14 @@ const STORE_SCHEMA = {
   name: 'ShopAssist AI',
   image: '/shopassist-logo.svg',
   url: '/',
-  telephone: '92(0)42 111-738-245',
+  telephone: '+1 (212) 555-0194',
   address: {
     '@type': 'PostalAddress',
-    streetAddress:
-      '1.5-Km, Defence Road, Bhobtian Chowk, Off Raiwind Road, Opposite The University of Lahore',
-    addressLocality: 'Lahore',
-    addressRegion: 'Punjab',
-    postalCode: '54000',
-    addressCountry: { '@type': 'Country', name: 'PK' },
+    streetAddress: '350 Fifth Avenue, Suite 4200',
+    addressLocality: 'New York',
+    addressRegion: 'NY',
+    postalCode: '10118',
+    addressCountry: { '@type': 'Country', name: 'US' },
   },
 };
 
@@ -117,7 +131,7 @@ const WEBPAGE_SCHEMA = {
   '@type': 'WebPage',
   '@id': '/',
   description:
-    'Contemporary South Asian fashion & lifestyle online store powered by ShopAssist AI intelligent customer care.',
+    'Contemporary US fashion & lifestyle online store powered by ShopAssist AI intelligent customer care.',
   name: 'ShopAssist AI',
   url: '/',
   isPartOf: {
@@ -134,7 +148,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en-PK">
+    <html lang="en-US" className={`${montserrat.variable} ${cormorant.variable}`}>
       <body className="font-sans bg-white text-[#222222] antialiased">
         <script
           type="application/ld+json"

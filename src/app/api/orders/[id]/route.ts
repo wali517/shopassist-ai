@@ -132,7 +132,7 @@ export async function PUT(
           note:
             note ||
             (refundRes.refundReference
-              ? `Stripe refund completed (Ref: ${refundRes.refundReference}, Rs. ${(
+              ? `Stripe refund completed (Ref: ${refundRes.refundReference}, $${(
                   refundRes.order.refundAmount || refundRes.order.total
                 ).toLocaleString()}).`
               : 'Order refund completed.'),

@@ -511,7 +511,7 @@ export default function StoreHomeClient({
                 </div>
 
                 <p className="text-[16px] font-semibold text-black mt-3">
-                  Rs.{quickLook.price.toLocaleString()}
+                  ${quickLook.price.toLocaleString()}
                 </p>
                 <p className="text-[11px] text-[#696464] mt-1">SKU: {quickLook.sku}</p>
 

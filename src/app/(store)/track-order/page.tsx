@@ -156,7 +156,7 @@ function TrackOrderContent() {
         title="Cancel Order?"
         message={
           order?.paymentMethod === 'stripe' && order?.paymentStatus === 'paid'
-            ? `Cancel order ${order.orderNumber}? Your payment of Rs. ${order.total.toLocaleString()} will be refunded.`
+            ? `Cancel order ${order.orderNumber}? Your payment of $${order.total.toLocaleString()} will be refunded.`
             : `Are you sure you want to cancel order ${order?.orderNumber || ''}?`
         }
         confirmLabel="Cancel Order"
@@ -221,11 +221,11 @@ function TrackOrderContent() {
               <p className="text-xs text-gray-500">
                 Order Date: {new Date(order.createdAt).toDateString()} · Payment:{' '}
                 <strong className="uppercase">{order.paymentStatus}</strong> · Carrier:{' '}
-                {order.trackingCarrier || 'TCS Express'} · Tracking: <strong>{order.trackingNumber || 'Pending'}</strong>
+                {order.trackingCarrier || 'UPS Express'} · Tracking: <strong>{order.trackingNumber || 'Pending'}</strong>
               </p>
               {order.paymentStatus === 'refunded' && (
                 <p className="text-xs text-emerald-700 font-semibold mt-0.5">
-                  Refunded: Rs. {(order.refundAmount || order.total).toLocaleString()}
+                  Refunded: ${(order.refundAmount || order.total).toLocaleString()}
                 </p>
               )}
             </div>
@@ -339,12 +339,12 @@ function TrackOrderContent() {
                 {order.items.map((item, idx) => (
                   <div key={idx} className="flex justify-between">
                     <span>{item.name} ({item.size}) × {item.quantity}</span>
-                    <strong>Rs. {(item.price * item.quantity).toLocaleString()}</strong>
+                    <strong>${(item.price * item.quantity).toLocaleString()}</strong>
                   </div>
                 ))}
                 <div className="border-t pt-2 flex justify-between font-bold text-black">
                   <span>Order Total</span>
-                  <span>Rs. {order.total.toLocaleString()}</span>
+                  <span>${order.total.toLocaleString()}</span>
                 </div>
               </div>
             </div>

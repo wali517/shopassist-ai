@@ -54,7 +54,7 @@ export default function CartSidebar() {
                 </span>
               ) : (
                 <>
-                  Add <span className="font-semibold">Rs.{remaining.toLocaleString()}</span> more for{' '}
+                  Add <span className="font-semibold">${remaining.toLocaleString()}</span> more for{' '}
                   <span className="font-semibold">Free Shipping</span>
                 </>
               )}
@@ -133,7 +133,7 @@ export default function CartSidebar() {
 
                       <div className="flex items-center justify-between mt-1.5">
                         <span className="text-[12px] font-semibold text-black">
-                          Rs.{item.price.toLocaleString()}
+                          ${item.price.toLocaleString()}
                         </span>
                         <span className="text-[10px] font-medium text-emerald-700">
                           In Stock
@@ -166,7 +166,7 @@ export default function CartSidebar() {
                       </div>
 
                       <span className="text-[12px] font-semibold text-black">
-                        Rs.{(item.price * item.quantity).toLocaleString()}
+                        ${(item.price * item.quantity).toLocaleString()}
                       </span>
                     </div>
                   </div>
@@ -184,7 +184,7 @@ export default function CartSidebar() {
                 SUBTOTAL
               </span>
               <span className="text-[15px] font-semibold text-black">
-                Rs.{subtotal.toLocaleString()}
+                ${subtotal.toLocaleString()}
               </span>
             </div>
 

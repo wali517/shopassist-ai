@@ -31,11 +31,25 @@ export async function PUT(request: NextRequest) {
     }
     await connectDB();
     const body = await request.json();
-    const { name, phone, currentPassword, newPassword, addresses } = body;
+    const { name, email, phone, currentPassword, newPassword, addresses } = body;
 
     const user = await User.findById(session.user.id).select('+password');
     if (!user) {
       return NextResponse.json({ success: false, error: 'User not found' }, { status: 404 });
+    }
+
+    if (email !== undefined) {
+      const nextEmail = String(email).trim().toLowerCase();
+      if (!/^\S+@\S+\.\S+$/.test(nextEmail)) {
+        return NextResponse.json({ success: false, error: 'Please enter a valid email address' }, { status: 400 });
+      }
+      if (nextEmail !== user.email) {
+        const exists = await User.exists({ email: nextEmail, _id: { $ne: user._id } });
+        if (exists) {
+          return NextResponse.json({ success: false, error: 'That email address is already in use' }, { status: 400 });
+        }
+        user.email = nextEmail;
+      }
     }
 
     if (newPassword) {

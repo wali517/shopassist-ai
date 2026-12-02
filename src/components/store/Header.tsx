@@ -2,33 +2,23 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
-import { signIn, signOut, useSession } from 'next-auth/react';
+import { usePathname } from 'next/navigation';
+import { useSession } from 'next-auth/react';
 import {
   X,
   Search,
   User,
   ShoppingBag,
   ChevronRight,
-  Eye,
-  EyeOff,
-  Loader2,
-  Shield,
-  PackageCheck,
-  RotateCcw,
-  Heart,
-  LogOut,
 } from 'lucide-react';
 import SafeImage from '@/components/ui/SafeImage';
 import Logo from '@/components/brand/Logo';
 import { BRAND } from '@/lib/brand';
 import { useCart, useSearch, useStoreData } from '@/components/providers/Providers';
-import { notifyStoreSync } from '@/lib/sync';
-import { getTabSession, markTabSession, clearTabSession, type TabAuthSession } from '@/lib/tabAuth';
+import { getTabSession, type TabAuthSession } from '@/lib/tabAuth';
 
 export default function Header() {
   const pathname = usePathname();
-  const router = useRouter();
   const isHomePage = pathname === '/';
 
   const { data: session } = useSession();
@@ -38,8 +28,6 @@ export default function Header() {
     categories: liveCategories,
     storefront,
     isAdmin,
-    adminUser,
-    refreshStoreData,
   } = useStoreData();
 
   const [tabAuth, setTabAuth] = useState<TabAuthSession | null>(null);
@@ -50,13 +38,6 @@ export default function Header() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'WOMAN' | 'FRAGRANCES' | 'THE EDIT'>('WOMAN');
   const [expandedCat, setExpandedCat] = useState<string>('READY TO WEAR');
-
-  const [accountOpen, setAccountOpen] = useState(false);
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
-  const [showPass, setShowPass] = useState(false);
-  const [authLoading, setAuthLoading] = useState(false);
-  const [authError, setAuthError] = useState('');
 
   useEffect(() => {
     Promise.resolve().then(() => setTabAuth(getTabSession()));
@@ -110,76 +91,12 @@ export default function Header() {
 
   const atHeroTop = isHomePage && scrollY <= 20;
   const hiddenOnScrollDown =
-    isHomePage && scrollY > 60 && scrollDir === 'down' && !menuOpen && !accountOpen;
+    isHomePage && scrollY > 60 && scrollDir === 'down' && !menuOpen;
   const useLightText = atHeroTop && !menuOpen;
 
   // Authentication inside a browser tab is active ONLY when that tab holds a matching sessionStorage marker
   const isSignedIn = Boolean(tabAuth && (tabAuth.role === 'admin' ? isAdmin : session?.user));
   const signedInRole = isSignedIn ? tabAuth?.role || null : null;
-  const displayName = adminUser?.name || session?.user?.name || tabAuth?.name || 'Member';
-  const displayEmail = adminUser?.email || session?.user?.email || tabAuth?.email || '';
-
-  const handleUnifiedLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError('');
-    setAuthLoading(true);
-    try {
-      const res = await fetch('/api/auth/unified', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: loginEmail.trim(),
-          password: loginPassword,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setAuthError(data.error || 'Invalid email or password');
-        setAuthLoading(false);
-        return;
-      }
-
-      await signIn('credentials', {
-        redirect: false,
-        email: loginEmail.trim(),
-        password: loginPassword,
-      });
-
-      const resolvedRole = data.role === 'admin' ? 'admin' : 'customer';
-      clearTabSession();
-      markTabSession(resolvedRole, data.user?.email || loginEmail.trim(), data.user?.name);
-      setTabAuth(getTabSession());
-
-      await refreshStoreData();
-      notifyStoreSync('auth');
-      setAccountOpen(false);
-      setLoginPassword('');
-      router.push(
-        data.redirectTo || (resolvedRole === 'admin' ? '/admin/dashboard' : '/account')
-      );
-      router.refresh();
-    } catch {
-      setAuthError('Unable to sign in right now. Please try again.');
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleSignOut = async () => {
-    setAuthLoading(true);
-    try {
-      clearTabSession();
-      setTabAuth(null);
-      await fetch('/api/admin/auth', { method: 'DELETE' });
-      await signOut({ redirect: false });
-      await refreshStoreData();
-      notifyStoreSync('auth');
-      setAccountOpen(false);
-      router.refresh();
-    } finally {
-      setAuthLoading(false);
-    }
-  };
 
   return (
     <>
@@ -248,9 +165,8 @@ export default function Header() {
                 <Search className="w-[19px] h-[19px] stroke-[1.75]" />
               </button>
 
-              <button
-                type="button"
-                onClick={() => setAccountOpen(true)}
+              <Link
+                href={isSignedIn ? (signedInRole === 'admin' ? '/admin/dashboard' : '/account') : '/auth/login'}
                 aria-label="Account"
                 className="relative p-1 hover:opacity-70 transition-opacity cursor-pointer"
               >
@@ -262,7 +178,7 @@ export default function Header() {
                     }`}
                   />
                 )}
-              </button>
+              </Link>
 
               <button
                 type="button"
@@ -436,12 +352,9 @@ export default function Header() {
             </div>
 
             <div className="px-6 py-4 border-t border-[#ececec] bg-[#fafafa] flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setAccountOpen(true);
-                }}
+              <Link
+                href={isSignedIn ? (signedInRole === 'admin' ? '/admin/dashboard' : '/account') : '/auth/login'}
+                onClick={() => setMenuOpen(false)}
                 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-black hover:underline cursor-pointer"
               >
                 {isSignedIn
@@ -449,7 +362,7 @@ export default function Header() {
                     ? 'Admin Panel'
                     : 'My Account'
                   : 'Sign In / Register'}
-              </button>
+              </Link>
               <Link
                 href="/contact"
                 onClick={() => setMenuOpen(false)}
@@ -462,209 +375,6 @@ export default function Header() {
         </div>
       )}
 
-      {/* ==================== RIGHT SLIDE-OUT ACCOUNT DRAWER ==================== */}
-      {accountOpen && (
-        <div className="fixed inset-0 z-[80] flex justify-end">
-          <div
-            className="fixed inset-0 bg-black/45 backdrop-blur-[1px]"
-            onClick={() => setAccountOpen(false)}
-          />
-          <aside className="relative z-10 w-full max-w-[420px] bg-white h-full flex flex-col shadow-2xl">
-            <div className="flex items-center justify-between px-6 py-5 border-b border-[#ececec]">
-              <div>
-                <h2 className="text-[13px] font-semibold uppercase tracking-[0.14em] text-black">
-                  {isSignedIn ? 'MY ACCOUNT' : 'ACCOUNT'}
-                </h2>
-                <p className="text-[11px] text-neutral-500 mt-0.5">
-                  {isSignedIn
-                    ? signedInRole === 'admin'
-                      ? 'Store Administrator Session'
-                      : 'ShopAssist AI Client Account'
-                    : 'Sign in with your email and password'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAccountOpen(false)}
-                aria-label="Close account drawer"
-                className="p-1.5 rounded-full hover:bg-neutral-100 text-black cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-6 py-6">
-              {isSignedIn ? (
-                <div className="space-y-6">
-                  <div className="p-4 rounded-[10px] border border-[#e5e5e5] bg-[#fafafa]">
-                    <div className="flex items-center justify-between">
-                      <p className="text-[14px] font-semibold text-black">{displayName}</p>
-                      <span
-                        className={`text-[10px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
-                          signedInRole === 'admin'
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-emerald-100 text-emerald-800'
-                        }`}
-                      >
-                        {signedInRole === 'admin' ? 'Admin' : 'Client'}
-                      </span>
-                    </div>
-                    <p className="text-[12px] text-neutral-500 mt-1">{displayEmail}</p>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    {signedInRole === 'admin' && (
-                      <Link
-                        href="/admin/dashboard"
-                        onClick={() => setAccountOpen(false)}
-                        className="flex items-center justify-between w-full px-4 py-3.5 rounded-[10px] bg-black text-white text-[12px] font-semibold uppercase tracking-[0.12em] hover:bg-neutral-800 transition-colors"
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <Shield className="w-4 h-4" />
-                          Open Admin Dashboard
-                        </span>
-                        <ChevronRight className="w-4 h-4" />
-                      </Link>
-                    )}
-
-                    <Link
-                      href="/account"
-                      onClick={() => setAccountOpen(false)}
-                      className="flex items-center justify-between w-full px-4 py-3 rounded-[10px] border border-[#e5e5e5] hover:border-black text-[12px] font-medium uppercase tracking-[0.08em] text-black transition-colors"
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <User className="w-4 h-4 text-neutral-600" />
-                        Profile &amp; Orders
-                      </span>
-                      <ChevronRight className="w-4 h-4 text-neutral-400" />
-                    </Link>
-
-                    <Link
-                      href="/track-order"
-                      onClick={() => setAccountOpen(false)}
-                      className="flex items-center justify-between w-full px-4 py-3 rounded-[10px] border border-[#e5e5e5] hover:border-black text-[12px] font-medium uppercase tracking-[0.08em] text-black transition-colors"
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <PackageCheck className="w-4 h-4 text-neutral-600" />
-                        Track Order
-                      </span>
-                      <ChevronRight className="w-4 h-4 text-neutral-400" />
-                    </Link>
-
-                    <Link
-                      href="/returns"
-                      onClick={() => setAccountOpen(false)}
-                      className="flex items-center justify-between w-full px-4 py-3 rounded-[10px] border border-[#e5e5e5] hover:border-black text-[12px] font-medium uppercase tracking-[0.08em] text-black transition-colors"
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <RotateCcw className="w-4 h-4 text-neutral-600" />
-                        Exchange &amp; Returns
-                      </span>
-                      <ChevronRight className="w-4 h-4 text-neutral-400" />
-                    </Link>
-
-                    <Link
-                      href="/wishlist"
-                      onClick={() => setAccountOpen(false)}
-                      className="flex items-center justify-between w-full px-4 py-3 rounded-[10px] border border-[#e5e5e5] hover:border-black text-[12px] font-medium uppercase tracking-[0.08em] text-black transition-colors"
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <Heart className="w-4 h-4 text-neutral-600" />
-                        Saved Items
-                      </span>
-                      <ChevronRight className="w-4 h-4 text-neutral-400" />
-                    </Link>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={authLoading}
-                    onClick={handleSignOut}
-                    className="w-full flex items-center justify-center gap-2 py-3 rounded-[10px] border border-neutral-300 text-[12px] font-semibold uppercase tracking-[0.12em] text-neutral-700 hover:bg-neutral-50 cursor-pointer"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    {authLoading ? 'Signing out...' : 'Sign Out'}
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-5">
-                  {authError && (
-                    <div className="p-3 rounded-[8px] bg-red-50 border border-red-200 text-red-700 text-[12px]">
-                      {authError}
-                    </div>
-                  )}
-
-                  <form onSubmit={handleUnifiedLogin} className="space-y-4">
-                    <div>
-                      <label className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-700 mb-1.5">
-                        Email Address
-                      </label>
-                      <input
-                        type="email"
-                        required
-                        value={loginEmail}
-                        onChange={(e) => setLoginEmail(e.target.value)}
-                        placeholder="Enter your email address"
-                        className="w-full h-[42px] px-3.5 rounded-[10px] border border-[#e5e5e5] text-[13px] focus:outline-none focus:border-black"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-700 mb-1.5">
-                        Password
-                      </label>
-                      <div className="relative">
-                        <input
-                          type={showPass ? 'text' : 'password'}
-                          required
-                          value={loginPassword}
-                          onChange={(e) => setLoginPassword(e.target.value)}
-                          placeholder="Enter your password"
-                          className="w-full h-[42px] px-3.5 pr-10 rounded-[10px] border border-[#e5e5e5] text-[13px] focus:outline-none focus:border-black"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPass(!showPass)}
-                          aria-label={showPass ? 'Hide password' : 'Show password'}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-black cursor-pointer"
-                        >
-                          {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={authLoading}
-                      className="w-full h-[42px] rounded-[10px] bg-black text-white text-[12px] font-semibold uppercase tracking-[0.14em] hover:bg-neutral-800 transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-                    >
-                      {authLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                      SIGN IN
-                    </button>
-                  </form>
-
-                  <div className="pt-2 border-t border-[#efefef] space-y-3">
-                    <Link
-                      href="/auth/register"
-                      onClick={() => setAccountOpen(false)}
-                      className="block w-full text-center py-2.5 rounded-[10px] border border-black text-[12px] font-semibold uppercase tracking-[0.12em] text-black hover:bg-neutral-50 transition-colors"
-                    >
-                      Create Account
-                    </Link>
-                    <Link
-                      href="/track-order"
-                      onClick={() => setAccountOpen(false)}
-                      className="block text-center text-[11px] text-neutral-600 hover:text-black underline"
-                    >
-                      Track an Order Without Signing In
-                    </Link>
-                  </div>
-                </div>
-              )}
-            </div>
-          </aside>
-        </div>
-      )}
     </>
   );
 }

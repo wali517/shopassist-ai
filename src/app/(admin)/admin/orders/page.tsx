@@ -123,7 +123,7 @@ export default function AdminOrdersPage() {
                 </div>
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <div>
-                    <div className="text-xs font-bold text-black">Rs. {o.total.toLocaleString()}</div>
+                    <div className="text-xs font-bold text-black">${o.total.toLocaleString()}</div>
                     <div className="text-[10px] text-[#666666] uppercase font-medium">
                       {o.paymentStatus}
                     </div>
@@ -177,7 +177,7 @@ export default function AdminOrdersPage() {
                     <td className="p-4 text-[#222222]">{o.shippingAddress?.name || o.guestName || 'Guest'}</td>
                     <td className="p-4 text-[#666666]">{new Date(o.createdAt).toLocaleDateString()}</td>
                     <td className="p-4 text-[#555555] uppercase font-medium">{o.paymentStatus}</td>
-                    <td className="p-4 font-bold text-black">Rs. {o.total.toLocaleString()}</td>
+                    <td className="p-4 font-bold text-black">${o.total.toLocaleString()}</td>
                     <td className="p-4">
                       <span className="px-2.5 py-0.5 rounded-full bg-[#f4f4f6] border border-[#e5e5e5] text-[#222222] uppercase text-[10px] font-medium">
                         {o.status.replace('_', ' ')}

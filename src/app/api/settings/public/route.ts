@@ -15,13 +15,13 @@ export async function GET() {
       data: {
         storeName: settings?.storeName || 'ShopAssist AI',
         supportEmail: settings?.supportEmail || 'wecare@shopassistai.com',
-        supportPhone: settings?.supportPhone || '+92 (0)42 111-738-245',
+        supportPhone: settings?.supportPhone || '+1 (212) 555-0194',
         address:
           settings?.address ||
-          '1.5-Km, Defence Road, Bhobtian Chowk, Off Raiwind Road, Opposite The University of Lahore, Lahore - 54000, Pakistan',
-        freeShippingThreshold: settings?.freeShippingThreshold ?? 2000,
-        standardShippingCost: settings?.standardShippingCost ?? 200,
-        expressShippingCost: settings?.expressShippingCost ?? 450,
+          '350 Fifth Avenue, Suite 4200, New York, NY 10118, USA',
+        freeShippingThreshold: settings?.freeShippingThreshold ?? 75,
+        standardShippingCost: settings?.standardShippingCost ?? 5,
+        expressShippingCost: settings?.expressShippingCost ?? 15,
         returnWindowDays: settings?.returnWindowDays ?? 30,
         stripeEnabled: settings?.stripeEnabled ?? true,
         stripePublishableKey:

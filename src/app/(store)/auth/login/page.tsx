@@ -2,18 +2,15 @@
 
 import React, { useState } from 'react';
 import { signIn } from 'next-auth/react';
-import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import Input from '@/components/ui/Input';
 import SafeImage from '@/components/ui/SafeImage';
 import Logo from '@/components/brand/Logo';
-import { notifyStoreSync } from '@/lib/sync';
 import { markTabSession, clearTabSession } from '@/lib/tabAuth';
 import toast from 'react-hot-toast';
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -40,13 +37,15 @@ export default function LoginPage() {
         return;
       }
 
-      await signIn('credentials', {
-        email,
-        password,
-        redirect: false,
-      });
-
       const resolvedRole = authJson.role === 'admin' ? 'admin' : 'customer';
+      if (resolvedRole !== 'admin') {
+        await signIn('credentials', {
+          email,
+          password,
+          redirect: false,
+        });
+      }
+
       clearTabSession();
       markTabSession(resolvedRole, authJson.user?.email || email, authJson.user?.name);
       toast.success(
@@ -55,12 +54,12 @@ export default function LoginPage() {
           : `Welcome back, ${authJson.user?.name || 'Customer'}`
       );
 
-      notifyStoreSync('auth');
-      router.push(authJson.redirectTo || (resolvedRole === 'admin' ? '/admin/dashboard' : '/account'));
+      const targetUrl =
+        authJson.redirectTo || (resolvedRole === 'admin' ? '/admin/dashboard' : '/account');
+      window.location.replace(targetUrl);
     } catch {
       setError('Authentication failed. Please try again.');
       toast.error('Authentication failed');
-    } finally {
       setLoading(false);
     }
   };

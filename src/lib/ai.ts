@@ -247,7 +247,9 @@ const STOPWORDS = new Set([
   'you',
   'your',
   'rs',
-  'pkr',
+  'usd',
+  'dollar',
+  'dollars',
 ]);
 
 const TYPO_MAP: Record<string, string> = {
@@ -484,7 +486,7 @@ function extractEmailAddress(text: string): string | null {
 }
 
 function extractBudget(text: string): { max?: number; min?: number } {
-  const rangeMatch = text.match(/between\s*(?:rs\.?|pkr)?\s*([\d,]+)\s*(?:and|to|-)\s*(?:rs\.?|pkr)?\s*([\d,]+)/i);
+  const rangeMatch = text.match(/between\s*(?:\$|usd|dollars?)?\s*([\d,]+)\s*(?:and|to|-)\s*(?:\$|usd|dollars?)?\s*([\d,]+)/i);
   if (rangeMatch) {
     const min = Number(rangeMatch[1].replace(/,/g, ''));
     const max = Number(rangeMatch[2].replace(/,/g, ''));
@@ -493,13 +495,13 @@ function extractBudget(text: string): { max?: number; min?: number } {
     }
   }
   const maxMatch =
-    text.match(/(?:under|below|less than|up to|upto|budget|max|around|within)\s*(?:rs\.?|pkr)?\s*([\d,]+)/i) ||
-    text.match(/(?:rs\.?|pkr)\s*([\d,]+)\s*(?:or less|budget|max)/i);
+    text.match(/(?:under|below|less than|up to|upto|budget|max|around|within)\s*(?:\$|usd|dollars?)?\s*([\d,]+)/i) ||
+    text.match(/(?:\$|usd)\s*([\d,]+)\s*(?:or less|budget|max)/i);
   if (maxMatch) {
     const max = Number(maxMatch[1].replace(/,/g, ''));
     if (Number.isFinite(max) && max > 0) return { max };
   }
-  const minMatch = text.match(/(?:above|over|more than|at least|minimum)\s*(?:rs\.?|pkr)?\s*([\d,]+)/i);
+  const minMatch = text.match(/(?:above|over|more than|at least|minimum)\s*(?:\$|usd|dollars?)?\s*([\d,]+)/i);
   if (minMatch) {
     const min = Number(minMatch[1].replace(/,/g, ''));
     if (Number.isFinite(min) && min > 0) return { min };
@@ -953,7 +955,7 @@ async function createReturnWorkflow(params: {
                 : existingRet.status.toUpperCase();
       return {
         eligible: true,
-        reasonMessage: `A return & refund request (**${existingRet.returnNumber}**) is already active for order **${order.orderNumber}**.\n\n**Status:** ${retStatusLabel} · **Refund Amount:** Rs. ${existingRet.refundAmount.toLocaleString()} · **Payment:** \`${order.paymentStatus}\``,
+        reasonMessage: `A return & refund request (**${existingRet.returnNumber}**) is already active for order **${order.orderNumber}**.\n\n**Status:** ${retStatusLabel} · **Refund Amount:** $${existingRet.refundAmount.toLocaleString()} · **Payment:** \`${order.paymentStatus}\``,
         returnData: {
           returnNumber: existingRet.returnNumber,
           orderNumber: order.orderNumber,
@@ -1043,7 +1045,7 @@ async function createReturnWorkflow(params: {
     messages: [
       {
         sender: 'ai',
-        content: `Return & refund request ${returnNumber} for Rs. ${order.total.toLocaleString()} submitted via AI Support. Pending Admin approval before refund is processed.`,
+        content: `Return & refund request ${returnNumber} for $${order.total.toLocaleString()} submitted via AI Support. Pending Admin approval before refund is processed.`,
         timestamp: new Date(),
       },
     ],
@@ -1063,7 +1065,7 @@ async function createReturnWorkflow(params: {
 
   return {
     eligible: true,
-    reasonMessage: `I've verified that order **${order.orderNumber}** was delivered ${daysSinceDelivery} days ago (within ${params.storeName}'s ${params.returnWindowDays}-day return policy) and submitted your request for **Admin approval**.\n\n**Return Request:** ${returnNumber} (**Pending Admin Approval**)\n**Refund Amount:** Rs. ${order.total.toLocaleString()} (Will be processed once approved by Admin)\n**Order Status:** \`${order.status}\` · **Payment:** \`${order.paymentStatus}\``,
+    reasonMessage: `I've verified that order **${order.orderNumber}** was delivered ${daysSinceDelivery} days ago (within ${params.storeName}'s ${params.returnWindowDays}-day return policy) and submitted your request for **Admin approval**.\n\n**Return Request:** ${returnNumber} (**Pending Admin Approval**)\n**Refund Amount:** $${order.total.toLocaleString()} (Will be processed once approved by Admin)\n**Order Status:** \`${order.status}\` · **Payment:** \`${order.paymentStatus}\``,
     returnData: {
       returnNumber,
       orderNumber: order.orderNumber,
@@ -1330,7 +1332,7 @@ async function loadLiveStoreContextText() {
   const storeName = settings?.storeName || 'ShopAssist AI';
   const catalogLines = products.map((p) => {
     const cat = (p.category as unknown as { name?: string })?.name || '';
-    return `- ${p.name} (Slug: ${p.slug}, SKU: ${p.sku}, Category: ${cat}, Price: Rs.${p.price}${p.comparePrice ? ` was Rs.${p.comparePrice}` : ''}, Colors: ${(p.colors || []).join('/')}, Sizes: ${(p.sizes || []).join('/')}, Material: ${p.material || 'N/A'}, InStock: ${p.stock})`;
+    return `- ${p.name} (Slug: ${p.slug}, SKU: ${p.sku}, Category: ${cat}, Price: $${p.price}${p.comparePrice ? ` was $${p.comparePrice}` : ''}, Colors: ${(p.colors || []).join('/')}, Sizes: ${(p.sizes || []).join('/')}, Material: ${p.material || 'N/A'}, InStock: ${p.stock})`;
   });
 
   const policyLines = (storeContent?.policies || []).map(
@@ -1355,9 +1357,9 @@ async function loadLiveStoreContextText() {
     dynamicFollowUps: Array.from(new Set(dynamicFollowUps)).slice(0, 3),
     promptContext: `Store Name: ${storeName}
 Support Email: ${settings?.supportEmail || 'wecare@shopassistai.com'}
-Support Phone: ${settings?.supportPhone || '+92 (0)42 111-738-245'}
-HQ Address: ${settings?.address || 'Lahore, Pakistan'}
-Free Shipping Threshold: Rs.${settings?.freeShippingThreshold ?? 2000} (Standard Rs.${settings?.standardShippingCost ?? 200}, Express Rs.${settings?.expressShippingCost ?? 450})
+Support Phone: ${settings?.supportPhone || '+1 (212) 555-0194'}
+HQ Address: ${settings?.address || 'New York, NY, USA'}
+Free Shipping Threshold: $${settings?.freeShippingThreshold ?? 2000} (Standard $${settings?.standardShippingCost ?? 200}, Express $${settings?.expressShippingCost ?? 450})
 Active Promo Code: WELCOME10 (10% discount on cart/checkout)
 Return Window: ${settings?.returnWindowDays ?? 30} days (Fragrances and intimate apparel non-returnable unless damaged/defective)
 Active Categories: ${categories.map((c) => `${c.name} (/category/${c.slug})`).join(', ')}
@@ -1376,12 +1378,12 @@ ${policyLines.join('\n')}`,
 function formatProductDetailsAnswer(p: LiveProductRecord): string {
   const discountInfo =
     p.comparePrice && p.comparePrice > p.price
-      ? ` *(Special Offer: was Rs. ${p.comparePrice.toLocaleString()}, ${Math.round(((p.comparePrice - p.price) / p.comparePrice) * 100)}% off)*`
+      ? ` *(Special Offer: was $${p.comparePrice.toLocaleString()}, ${Math.round(((p.comparePrice - p.price) / p.comparePrice) * 100)}% off)*`
       : '';
   const stockText = p.stock > 0 ? `In Stock (${p.stock} available)` : 'Out of Stock';
   return [
     `**${p.name}**${p.category?.name ? ` · ${p.category.name}` : ''}`,
-    `• **Price:** Rs. ${p.price.toLocaleString()}${discountInfo}`,
+    `• **Price:** $${p.price.toLocaleString()}${discountInfo}`,
     `• **Availability:** ${stockText}`,
     p.sizes?.length ? `• **Sizes:** ${p.sizes.join(', ')}` : '',
     p.colors?.length ? `• **Colors:** ${p.colors.join(', ')}` : '',
@@ -1445,7 +1447,7 @@ function extractAddressChangeInput(
   if (parts.length >= 2) {
     const lastPart = parts[parts.length - 1];
     const knownCity =
-      /^(lahore|karachi|islamabad|rawalpindi|faisalabad|multan|peshawar|quetta|sialkot|gujranwala|hyderabad|abbottabad|bahawalpur|sargodha|sukkur)$/i.test(
+      /^(new york|los angeles|chicago|houston|phoenix|philadelphia|san antonio|san diego|dallas|san jose|austin|seattle|miami|boston|atlanta|denver|san francisco)$/i.test(
         lastPart
       );
     const looksLikeCity =
@@ -1588,7 +1590,7 @@ export async function processAIChat(params: {
   const storeActionTerms =
     /\b(recommend|suggest|shipping|delivery|courier|payment|pay|stripe|visa|mastercard|cod|cash on delivery|coupon|promo|welcome10|contact|phone|email|address|store location|website|account|login|register|cart|bag|checkout|wishlist|policy|policies|faq|size guide|size chart|what sizes|catalog|category|categories|in stock|out of stock|cheapest|lowest(?:\s+pric(?:e|ed|es))?|lower\s+pric(?:e|ed|es)|highest(?:\s+pric(?:e|ed|es))?|higher\s+pric(?:e|ed|es)|most expensive|least expensive|affordable|inexpensive|priciest|costliest|new arrivals?|trending|special offers?|on sale|compare price)\b/i;
   const catalogQueryPhrasing =
-    /\b(do you (have|sell|carry|offer)|what (products|items|suits|clothes|dresses|fragrances|sizes|colors)|show\s+(?:me|ready to wear|unstitched|west|fragrances?|perfumes?|khaddar|velvet|coats?|blazers?|suits?|shirts?|dresses?|items?|products?|highest|higher|lowest|lower|cheapest|most expensive|all)|(?:highest|higher|lowest|lower|cheapest|most expensive)\s+(?:pric(?:e|ed|es)\s+)?(?:product|products|item|items|suit|suits|fragrance|fragrances|outfit|outfits)|is .*\b(?:available|in stock)\b|price of|how much (is|are|for)|anything under|under rs\.?|below rs\.?|above rs\.?|over rs\.?|between rs\.?|rs\.?\s*\d+|pkr\s*\d+)\b/i;
+    /\b(do you (have|sell|carry|offer)|what (products|items|suits|clothes|dresses|fragrances|sizes|colors)|show\s+(?:me|ready to wear|unstitched|west|fragrances?|perfumes?|khaddar|velvet|coats?|blazers?|suits?|shirts?|dresses?|items?|products?|highest|higher|lowest|lower|cheapest|most expensive|all)|(?:highest|higher|lowest|lower|cheapest|most expensive)\s+(?:pric(?:e|ed|es)\s+)?(?:product|products|item|items|suit|suits|fragrance|fragrances|outfit|outfits)|is .*\b(?:available|in stock)\b|price of|how much (is|are|for)|anything under|under \$|below \$|above \$|over \$|between \$|\$\s*\d+|usd\s*\d+)\b/i;
 
   const isWebsiteRelated =
     wantsHuman ||
@@ -1829,7 +1831,7 @@ export async function processAIChat(params: {
       actionsTaken.push(`address_change_eligible:${order.orderNumber}`);
       actionsTaken.push('awaiting_new_address');
       return {
-        reply: `Yes — Order **${order.orderNumber}** is currently **${order.status.toUpperCase()}** and has not shipped yet.\n\n**Current Delivery Address:** ${order.shippingAddress.street}, ${order.shippingAddress.city}\n\nReply right here with your new delivery address (for example: *"Update address to House 44, Gulberg II, Lahore"*), or update it directly on the **Track Order** page.`,
+        reply: `Yes — Order **${order.orderNumber}** is currently **${order.status.toUpperCase()}** and has not shipped yet.\n\n**Current Delivery Address:** ${order.shippingAddress.street}, ${order.shippingAddress.city}\n\nReply right here with your new delivery address (for example: *"Update address to 124 Mercer Street, SoHo, New York"*), or update it directly on the **Track Order** page.`,
         intent: 'order_tracking',
         sources: [
           ...sources,
@@ -1888,7 +1890,7 @@ export async function processAIChat(params: {
       const summary = formatOrderSummary(latestOrder);
       actionsTaken.push(`track_order:${latestOrder.orderNumber}`);
       return {
-        reply: `${baseGuide}\n\nI also checked your most recent order **${summary.orderNumber}** — status is **${summary.status.toUpperCase()}** (${summary.carrier || 'TCS Express'}: \`${summary.trackingNumber || 'Pending'}\`).`,
+        reply: `${baseGuide}\n\nI also checked your most recent order **${summary.orderNumber}** — status is **${summary.status.toUpperCase()}** (${summary.carrier || 'UPS Express'}: \`${summary.trackingNumber || 'Pending'}\`).`,
         intent: 'order_tracking',
         sources: [{ type: 'order', title: `Order ${latestOrder.orderNumber}`, url: `/track-order?order=${latestOrder.orderNumber}` }],
         actionsTaken,
@@ -2042,7 +2044,7 @@ export async function processAIChat(params: {
       messages: [
         {
           sender: 'ai',
-          content: `Customer requested cancellation & refund for Order ${orderDoc.orderNumber} (Rs. ${orderDoc.total.toLocaleString()}). Request ${cancelReqNumber} is awaiting Admin approval.`,
+          content: `Customer requested cancellation & refund for Order ${orderDoc.orderNumber} ($${orderDoc.total.toLocaleString()}). Request ${cancelReqNumber} is awaiting Admin approval.`,
           timestamp: new Date(),
         },
       ],
@@ -2236,7 +2238,7 @@ export async function processAIChat(params: {
     const std = liveCtx.settings?.standardShippingCost ?? 200;
     const exp = liveCtx.settings?.expressShippingCost ?? 450;
     infoSections.push(
-      `**Shipping & Delivery Rates:**\n• **Free Standard Shipping** on orders of **Rs. ${threshold.toLocaleString()}+**\n• **Standard Shipping:** **Rs. ${std.toLocaleString()}** for orders under Rs. ${threshold.toLocaleString()} (**3–5 working days** in Lahore, Karachi, Islamabad; **5–7 working days** nationwide)\n• **Express Delivery:** **Rs. ${exp.toLocaleString()}** (**1–2 working days**)`
+      `**Shipping & Delivery Rates:**\n• **Free Standard Shipping** on orders of **$${threshold.toLocaleString()}+**\n• **Standard Shipping:** **$${std.toLocaleString()}** for orders under $${threshold.toLocaleString()} (**3–5 working days** in New York, Los Angeles, Chicago; **5–7 working days** nationwide)\n• **Express Delivery:** **$${exp.toLocaleString()}** (**1–2 working days**)`
     );
     const sp = allDbPolicies.find((p) => p.id === 'shipping-1');
     if (sp) infoPolicies.push(sp);
@@ -2278,9 +2280,9 @@ export async function processAIChat(params: {
                 : latestRet.status.toUpperCase()
         : null;
       infoSections.push(
-        `**Payment & Refund Status for Order ${orderForPayment.orderNumber}:**\n• **Order Status:** ${orderForPayment.status.toUpperCase()}\n• **Payment Status:** ${orderForPayment.paymentStatus.toUpperCase()}\n• **Order Total:** Rs. ${orderForPayment.total.toLocaleString()}${
+        `**Payment & Refund Status for Order ${orderForPayment.orderNumber}:**\n• **Order Status:** ${orderForPayment.status.toUpperCase()}\n• **Payment Status:** ${orderForPayment.paymentStatus.toUpperCase()}\n• **Order Total:** $${orderForPayment.total.toLocaleString()}${
           latestRet
-            ? `\n• **Refund Request:** ${latestRet.returnNumber} (${retLabel}) — Rs. ${latestRet.refundAmount.toLocaleString()}`
+            ? `\n• **Refund Request:** ${latestRet.returnNumber} (${retLabel}) — $${latestRet.refundAmount.toLocaleString()}`
             : ''
         }`
       );
@@ -2330,7 +2332,7 @@ export async function processAIChat(params: {
 
   if (wantsContactInfo) {
     infoSections.push(
-      `**${storeName} Customer Care:**\n• **Email:** ${liveCtx.settings?.supportEmail || 'wecare@shopassistai.com'}\n• **Phone:** ${liveCtx.settings?.supportPhone || '+92 (0)42 111-738-245'}\n• **Address:** ${liveCtx.settings?.address || 'Lahore, Pakistan'}`
+      `**${storeName} Customer Care:**\n• **Email:** ${liveCtx.settings?.supportEmail || 'wecare@shopassistai.com'}\n• **Phone:** ${liveCtx.settings?.supportPhone || '+1 (212) 555-0194'}\n• **Address:** ${liveCtx.settings?.address || 'New York, NY, USA'}`
     );
   }
 
@@ -2346,7 +2348,7 @@ export async function processAIChat(params: {
       })
       .join('\n');
     infoSections.push(
-      `**${storeName} Live Catalog (${inStock.length} items in stock, Rs. ${minP.toLocaleString()} – Rs. ${maxP.toLocaleString()}):**\n${catLines}`
+      `**${storeName} Live Catalog (${inStock.length} items in stock, $${minP.toLocaleString()} – $${maxP.toLocaleString()}):**\n${catLines}`
     );
   }
 
@@ -2407,8 +2409,8 @@ export async function processAIChat(params: {
 
     const summaryLines = catalogResult.matches
       .map((p) => {
-        const was = p.comparePrice && p.comparePrice > p.price ? ` (was Rs. ${p.comparePrice.toLocaleString()})` : '';
-        return `• **${p.name}** — Rs. ${p.price.toLocaleString()}${was} · ${p.stock} in stock${p.colors?.length ? ` · ${p.colors.join('/')}` : ''
+        const was = p.comparePrice && p.comparePrice > p.price ? ` (was $${p.comparePrice.toLocaleString()})` : '';
+        return `• **${p.name}** — $${p.price.toLocaleString()}${was} · ${p.stock} in stock${p.colors?.length ? ` · ${p.colors.join('/')}` : ''
           }`;
       })
       .join('\n');
@@ -2424,11 +2426,11 @@ export async function processAIChat(params: {
         : catalogResult.wantsCheapest
           ? `Here are the **lowest-priced** matching in-stock items from **${storeName}** (lowest to highest):`
           : catalogResult.budget.min !== undefined && catalogResult.budget.max !== undefined
-            ? `Here are available in-stock recommendations between **Rs. ${catalogResult.budget.min.toLocaleString()}** and **Rs. ${catalogResult.budget.max.toLocaleString()}** from **${storeName}**:`
+            ? `Here are available in-stock recommendations between **$${catalogResult.budget.min.toLocaleString()}** and **$${catalogResult.budget.max.toLocaleString()}** from **${storeName}**:`
             : budget
-              ? `Here are available in-stock recommendations within your **Rs. ${budget.toLocaleString()}** budget from **${storeName}**:`
+              ? `Here are available in-stock recommendations within your **$${budget.toLocaleString()}** budget from **${storeName}**:`
               : catalogResult.budget.min !== undefined
-                ? `Here are available in-stock recommendations above **Rs. ${catalogResult.budget.min.toLocaleString()}** from **${storeName}**:`
+                ? `Here are available in-stock recommendations above **$${catalogResult.budget.min.toLocaleString()}** from **${storeName}**:`
                 : catalogResult.saleRequested
                   ? `Here are active **Special Offers** currently in stock on **${storeName}**:`
                   : `Here are matching in-stock items from **${storeName}**:`;
@@ -2492,7 +2494,7 @@ export async function processAIChat(params: {
           : '';
 
       const activeProductNote = activePageProduct
-        ? `CURRENTLY VIEWED PRODUCT PAGE: ${activePageProduct.name} | Rs. ${activePageProduct.price.toLocaleString()} | Stock: ${activePageProduct.stock} | Sizes: ${(activePageProduct.sizes || []).join(', ')} | Colors: ${(activePageProduct.colors || []).join(', ')}`
+        ? `CURRENTLY VIEWED PRODUCT PAGE: ${activePageProduct.name} | $${activePageProduct.price.toLocaleString()} | Stock: ${activePageProduct.stock} | Sizes: ${(activePageProduct.sizes || []).join(', ')} | Colors: ${(activePageProduct.colors || []).join(', ')}`
         : '';
 
       const aiMessages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
@@ -2664,8 +2666,8 @@ STRICT RULES:
 
     return {
       reply: budget
-        ? `I checked our current store inventory and couldn't find any in-stock items matching your criteria under **Rs. ${budget.toLocaleString()}**. Currently, in-stock prices start at **Rs. ${minPrice.toLocaleString()}** across ${catNames}.`
-        : `I checked our current catalog and didn't find an exact match for that item right now. You can browse our collections across ${catNames} (starting from **Rs. ${minPrice.toLocaleString()}**), or ask me for **Khaddar**, **Velvet**, **WEST coats/blazers**, or **Fragrances**.`,
+        ? `I checked our current store inventory and couldn't find any in-stock items matching your criteria under **$${budget.toLocaleString()}**. Currently, in-stock prices start at **$${minPrice.toLocaleString()}** across ${catNames}.`
+        : `I checked our current catalog and didn't find an exact match for that item right now. You can browse our collections across ${catNames} (starting from **$${minPrice.toLocaleString()}**), or ask me for **Khaddar**, **Velvet**, **WEST coats/blazers**, or **Fragrances**.`,
       intent: 'product_recommendation',
       sources,
       actionsTaken,

@@ -249,7 +249,7 @@ function StripeCardOnlyForm({
           </>
         ) : (
           <>
-            <Lock size={15} /> Pay Rs. {total.toLocaleString()}
+            <Lock size={15} /> Pay ${total.toLocaleString()}
           </>
         )}
       </button>
@@ -306,9 +306,9 @@ function CheckoutContent() {
     email: '',
     phone: '',
     street: '',
-    city: 'Lahore',
-    province: 'Punjab',
-    postalCode: '',
+    city: 'New York',
+    province: 'NY',
+    postalCode: '10001',
     notes: '',
   });
 
@@ -488,7 +488,7 @@ function CheckoutContent() {
                 label="Phone Number *"
                 value={shipping.phone}
                 onChange={(e) => setShipping({ ...shipping, phone: e.target.value })}
-                placeholder="+92 300 0000000"
+                placeholder="+1 (212) 555-0148"
                 required
               />
             </div>
@@ -641,7 +641,7 @@ function CheckoutContent() {
                     disabled
                     className="w-full h-12 rounded-[10px] bg-[#222222] text-white text-sm font-semibold uppercase tracking-[0.12em] opacity-40 cursor-not-allowed"
                   >
-                    Pay Rs. {total.toLocaleString()} (Card Fields Disabled Until Publishable Key Added)
+                    Pay ${total.toLocaleString()} (Card Fields Disabled Until Publishable Key Added)
                   </button>
                 </div>
               )
@@ -654,7 +654,7 @@ function CheckoutContent() {
               >
                 {codProcessing ? 'Confirming Order...' : (
                   <>
-                    <CheckCircle2 size={16} /> Place COD Order — Rs. {total.toLocaleString()}
+                    <CheckCircle2 size={16} /> Place COD Order — ${total.toLocaleString()}
                   </>
                 )}
               </button>
@@ -679,7 +679,7 @@ function CheckoutContent() {
                       {item.size} × {item.quantity}
                     </p>
                   </div>
-                  <p className="text-xs font-bold text-black">Rs. {(item.price * item.quantity).toLocaleString()}</p>
+                  <p className="text-xs font-bold text-black">${(item.price * item.quantity).toLocaleString()}</p>
                 </div>
               ))}
             </div>
@@ -687,21 +687,21 @@ function CheckoutContent() {
             <div className="border-t border-gray-200 pt-4 space-y-2 text-sm">
               <div className="flex justify-between text-[#444444]">
                 <span>Subtotal</span>
-                <span>Rs. {subtotal.toLocaleString()}</span>
+                <span>${subtotal.toLocaleString()}</span>
               </div>
               {discount > 0 && (
                 <div className="flex justify-between text-emerald-700 font-medium">
                   <span>Discount (WELCOME10)</span>
-                  <span>-Rs. {discount.toLocaleString()}</span>
+                  <span>-${discount.toLocaleString()}</span>
                 </div>
               )}
               <div className="flex justify-between text-[#444444]">
                 <span>Shipping</span>
-                <span>{shippingFee === 0 ? 'FREE' : `Rs. ${shippingFee.toLocaleString()}`}</span>
+                <span>{shippingFee === 0 ? 'FREE' : `$${shippingFee.toLocaleString()}`}</span>
               </div>
               <div className="flex justify-between text-base font-bold text-black pt-3 border-t border-gray-200">
                 <span>Total</span>
-                <span>Rs. {total.toLocaleString()}</span>
+                <span>${total.toLocaleString()}</span>
               </div>
             </div>
           </div>

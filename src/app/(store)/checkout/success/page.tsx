@@ -66,7 +66,7 @@ function SuccessContent() {
               </div>
               <div className="flex justify-between text-sm pt-2 border-t border-gray-200">
                 <span className="font-bold text-black">Total Paid</span>
-                <span className="font-bold text-black">Rs. {order.total.toLocaleString()}</span>
+                <span className="font-bold text-black">${order.total.toLocaleString()}</span>
               </div>
             </>
           )}

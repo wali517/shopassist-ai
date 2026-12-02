@@ -130,7 +130,12 @@ export default function ChatBot() {
       const botMsg: ChatItem = {
         id: createClientId('a'),
         role: 'assistant',
-        content: json.reply || 'Sorry, I encountered an issue processing that request.',
+        content:
+          typeof json.reply === 'string'
+            ? json.reply
+            : json.orderData || json.returnData
+              ? ''
+              : 'Unable to process that request right now. Please try again.',
         sources: json.sources,
         orderData: json.orderData,
         returnData: json.returnData,
@@ -310,7 +315,7 @@ export default function ChatBot() {
                         <p className="text-emerald-700">
                           Refunded:{' '}
                           <strong>
-                            Rs. {(m.orderData.refundAmount || m.orderData.total).toLocaleString()}
+                            ${(m.orderData.refundAmount || m.orderData.total).toLocaleString()}
                           </strong>
                         </p>
                       )}
@@ -320,7 +325,7 @@ export default function ChatBot() {
                             <p key={idx} className="leading-snug">
                               • {it.name} {it.size ? `(${it.size})` : ''} × {it.quantity} —{' '}
                               <strong className="text-black whitespace-nowrap">
-                                Rs. {(it.price * it.quantity).toLocaleString()}
+                                ${(it.price * it.quantity).toLocaleString()}
                               </strong>
                             </p>
                           ))}
@@ -329,7 +334,7 @@ export default function ChatBot() {
                       {!['cancelled', 'refunded'].includes(m.orderData.status) && (
                         <>
                           <p className="text-gray-600">
-                            Courier: <strong className="text-black">{m.orderData.carrier || 'TCS Express'}</strong> ·{' '}
+                            Courier: <strong className="text-black">{m.orderData.carrier || 'UPS Express'}</strong> ·{' '}
                             <strong className="text-black">{m.orderData.trackingNumber || 'Pending'}</strong>
                           </p>
                           <p className="text-gray-600">
@@ -391,7 +396,7 @@ export default function ChatBot() {
                         </strong>
                       </p>
                       <p className="text-gray-600">
-                        Amount: <strong className="text-black">Rs. {m.returnData.refundAmount.toLocaleString()}</strong>
+                        Amount: <strong className="text-black">${m.returnData.refundAmount.toLocaleString()}</strong>
                       </p>
                     </div>
                   )}
@@ -422,7 +427,7 @@ export default function ChatBot() {
                           <div className="p-2">
                             <p className="text-[11px] font-semibold text-black line-clamp-1">{p.name}</p>
                             <p className="text-[11px] font-bold text-[#222222] mt-0.5">
-                              Rs. {p.price.toLocaleString()}
+                              ${p.price.toLocaleString()}
                             </p>
                           </div>
                         </Link>

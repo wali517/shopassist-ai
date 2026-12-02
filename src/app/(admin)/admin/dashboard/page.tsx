@@ -71,7 +71,7 @@ export default function AdminDashboardPage() {
 
   const storeStats = [
     { label: 'Total Orders', value: data.totalOrders.toLocaleString(), icon: ShoppingCart, color: 'text-black bg-[#f4f4f6]', href: '/admin/orders' },
-    { label: 'Store Revenue', value: `Rs. ${data.totalRevenue.toLocaleString()}`, icon: DollarSign, color: 'text-emerald-700 bg-emerald-50', href: '/admin/orders' },
+    { label: 'Store Revenue', value: `$${data.totalRevenue.toLocaleString()}`, icon: DollarSign, color: 'text-emerald-700 bg-emerald-50', href: '/admin/orders' },
     { label: 'Customers', value: data.totalCustomers.toLocaleString(), icon: Users, color: 'text-black bg-[#f4f4f6]', href: '/admin/customers' },
     { label: 'Active Products', value: data.totalProducts.toLocaleString(), icon: Package, color: 'text-amber-700 bg-amber-50', href: '/admin/products' },
   ];
@@ -159,7 +159,7 @@ export default function AdminDashboardPage() {
                   <span className="text-[#555555] truncate">
                     {o.shippingAddress?.name || o.guestName || 'Guest'} · <span className="uppercase">{o.paymentStatus}</span>
                   </span>
-                  <span className="font-bold text-black shrink-0">Rs. {o.total.toLocaleString()}</span>
+                  <span className="font-bold text-black shrink-0">${o.total.toLocaleString()}</span>
                 </div>
               </Link>
             ))}
@@ -188,7 +188,7 @@ export default function AdminDashboardPage() {
                         {o.status}
                       </span>
                     </td>
-                    <td className="py-3 text-black font-semibold">Rs. {o.total.toLocaleString()}</td>
+                    <td className="py-3 text-black font-semibold">${o.total.toLocaleString()}</td>
                     <td className="py-3 text-right">
                       <Link href={`/admin/orders/${o._id}`} className="text-neutral-500 hover:text-black inline-block">
                         <Eye className="w-4 h-4" />
