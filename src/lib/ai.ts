@@ -971,7 +971,7 @@ async function createReturnWorkflow(params: {
     return {
       eligible: false,
       reasonMessage: `Order **${order.orderNumber}** is currently **${order.status.toUpperCase()}**. Returns can only be initiated once delivered. ${['pending', 'confirmed'].includes(order.status)
-        ? 'Since it has not shipped yet, you can cancel or modify it directly from the Track Order page.'
+        ? `Since it has not shipped yet, reply **"Cancel order ${order.orderNumber}"** right here in chat and I will submit your cancellation & refund request for Admin approval.`
         : `Once delivered, you have ${params.returnWindowDays} days to request a return.`
         }`,
     };
@@ -1330,10 +1330,12 @@ async function loadLiveStoreContextText() {
   ]);
 
   const storeName = settings?.storeName || 'ShopAssist AI';
-  const catalogLines = products.map((p) => {
-    const cat = (p.category as unknown as { name?: string })?.name || '';
-    return `- ${p.name} (Slug: ${p.slug}, SKU: ${p.sku}, Category: ${cat}, Price: $${p.price}${p.comparePrice ? ` was $${p.comparePrice}` : ''}, Colors: ${(p.colors || []).join('/')}, Sizes: ${(p.sizes || []).join('/')}, Material: ${p.material || 'N/A'}, InStock: ${p.stock})`;
-  });
+  const catalogLines = products
+    .filter((p) => p.stock > 0)
+    .map((p) => {
+      const cat = (p.category as unknown as { name?: string })?.name || '';
+      return `- ${p.name} (Slug: ${p.slug}, SKU: ${p.sku}, Category: ${cat}, Price: $${p.price}${p.comparePrice ? ` was $${p.comparePrice}` : ''}, Colors: ${(p.colors || []).join('/')}, Sizes: ${(p.sizes || []).join('/')}, Material: ${p.material || 'N/A'}, Status: In Stock)`;
+    });
 
   const policyLines = (storeContent?.policies || []).map(
     (pol) => `- [id:${pol.id} | ${pol.section}] ${pol.summary}`
@@ -1380,7 +1382,7 @@ function formatProductDetailsAnswer(p: LiveProductRecord): string {
     p.comparePrice && p.comparePrice > p.price
       ? ` *(Special Offer: was $${p.comparePrice.toLocaleString()}, ${Math.round(((p.comparePrice - p.price) / p.comparePrice) * 100)}% off)*`
       : '';
-  const stockText = p.stock > 0 ? `In Stock (${p.stock} available)` : 'Out of Stock';
+  const stockText = p.stock > 0 ? 'In Stock' : 'Out of Stock';
   return [
     `**${p.name}**${p.category?.name ? ` · ${p.category.name}` : ''}`,
     `• **Price:** $${p.price.toLocaleString()}${discountInfo}`,
@@ -1467,7 +1469,7 @@ function extractAddressChangeInput(
   return { street: rawAddress };
 }
 
-let openrouterUseFreeFallback = false;
+let openrouterUseFreeFallback = true;
 
 export async function processAIChat(params: {
   message: string;
@@ -1519,7 +1521,13 @@ export async function processAIChat(params: {
     ) && !/\bstart\b|\binitiate\b|\bprocess\b|\bmy order\b/i.test(lower) && !detectedOrderNumber;
 
   const awaitingReturnOrder =
-    lastActions.includes('awaiting_order_for_return') &&
+    lastActions.some(
+      (a) =>
+        a === 'awaiting_order_for_return' ||
+        a.includes('returns-1') ||
+        a.includes('refund-1') ||
+        a.includes('faq-2')
+    ) &&
     Boolean(detectedOrderNumber) &&
     !/\b(where|track|tracking|shipping|address|cancel)\b/i.test(lower);
 
@@ -2387,7 +2395,7 @@ export async function processAIChat(params: {
   }
 
   // C. Product / Price / Attribute Search
-  const asksSpecificDetails = /\b(how much|price of|what size|what sizes|what color|what colors|material|fabric|details|tell me about|is .* in stock)\b/i.test(lower);
+  const asksSpecificDetails = /\b(how much|price|cost|what size|what sizes|what color|what colors|material|fabric|details|tell me about|is .*\b(?:in stock|available))\b/i.test(lower);
 
   if (catalogResult.matches.length > 0) {
     const cards = catalogResult.matches.map(toProductCard);
@@ -2407,13 +2415,24 @@ export async function processAIChat(params: {
       };
     }
 
-    const summaryLines = catalogResult.matches
-      .map((p) => {
-        const was = p.comparePrice && p.comparePrice > p.price ? ` (was $${p.comparePrice.toLocaleString()})` : '';
-        return `• **${p.name}** — $${p.price.toLocaleString()}${was} · ${p.stock} in stock${p.colors?.length ? ` · ${p.colors.join('/')}` : ''
-          }`;
-      })
-      .join('\n');
+    if (asksSpecificDetails && catalogResult.matches.length > 1) {
+      const priceLines = catalogResult.matches
+        .map((p) => {
+          const was = p.comparePrice && p.comparePrice > p.price ? ` (was $${p.comparePrice.toLocaleString()})` : '';
+          return `• **${p.name}** — **$${p.price.toLocaleString()}**${was}`;
+        })
+        .join('\n');
+      return {
+        reply: `Here are the live prices from **${storeName}**:\n\n${priceLines}`,
+        intent: 'product_recommendation',
+        sources,
+        actionsTaken,
+        suggestedProducts: cards,
+        followUpSuggestions: liveCtx.dynamicFollowUps,
+        escalated: false,
+        resolved: true,
+      };
+    }
 
     const isAmbiguousProductCheck =
       !activePageProduct &&
@@ -2422,9 +2441,9 @@ export async function processAIChat(params: {
     const lead = isAmbiguousProductCheck
       ? `Which specific product would you like me to check availability for? Please share the product name or SKU — meanwhile, here are a few popular in-stock items right now:`
       : catalogResult.wantsMostExpensive
-        ? `Here are the **highest-priced** matching in-stock items from **${storeName}** (highest to lowest):`
+        ? `Here are the **highest-priced** matching in-stock items from **${storeName}**:`
         : catalogResult.wantsCheapest
-          ? `Here are the **lowest-priced** matching in-stock items from **${storeName}** (lowest to highest):`
+          ? `Here are the **lowest-priced** matching in-stock items from **${storeName}**:`
           : catalogResult.budget.min !== undefined && catalogResult.budget.max !== undefined
             ? `Here are available in-stock recommendations between **$${catalogResult.budget.min.toLocaleString()}** and **$${catalogResult.budget.max.toLocaleString()}** from **${storeName}**:`
             : budget
@@ -2436,7 +2455,7 @@ export async function processAIChat(params: {
                   : `Here are matching in-stock items from **${storeName}**:`;
 
     return {
-      reply: `${lead}\n\n${summaryLines}`,
+      reply: lead,
       intent: 'product_recommendation',
       sources,
       actionsTaken,
@@ -2494,7 +2513,7 @@ export async function processAIChat(params: {
           : '';
 
       const activeProductNote = activePageProduct
-        ? `CURRENTLY VIEWED PRODUCT PAGE: ${activePageProduct.name} | $${activePageProduct.price.toLocaleString()} | Stock: ${activePageProduct.stock} | Sizes: ${(activePageProduct.sizes || []).join(', ')} | Colors: ${(activePageProduct.colors || []).join(', ')}`
+        ? `CURRENTLY VIEWED PRODUCT PAGE: ${activePageProduct.name} | $${activePageProduct.price.toLocaleString()} | Status: ${activePageProduct.stock > 0 ? 'In Stock' : 'Out of Stock'} | Sizes: ${(activePageProduct.sizes || []).join(', ')} | Colors: ${(activePageProduct.colors || []).join(', ')}`
         : '';
 
       const aiMessages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
@@ -2523,7 +2542,9 @@ STRICT RULES:
 2. For product prices, stock, sizes, colors, shipping rates, promo code (WELCOME10), size chart measurements, return/refund policies, or contact info: cite ONLY verified facts from LIVE STORE CONTEXT above.
 3. If the customer asks for a product, occasion, or budget, pick up to 4 real in-stock products from LIVE STORE PRODUCT CATALOG matching their need & budget and put their exact slugs in "matchedProductSlugs". If zero items genuinely fit, keep "matchedProductSlugs": [] and explain honestly.
 4. For any policy, shipping, return, refund, sizing, payment, or FAQ question, include the relevant policy id(s) from [id:...] in "policyIds" and reference the policy section title in "reply".
-5. NEVER mention "Stripe", payment processor names, how payments are received, how refunds are processed, or any refund reference IDs. For payment or refund questions, only report the verified order/payment/refund status and amounts. Do NOT output bare /returns links; handle return/refund requests directly in chat, and if you ever include any URL/link, write a complete clickable markdown link like [Label](/full-path).`,
+5. NEVER mention "Stripe", payment processor names, how payments are received, how refunds are processed, or any refund reference IDs. For payment or refund questions, only report the verified order/payment/refund status and amounts. Do NOT output bare /returns links; handle return/refund requests directly in chat, and if you ever include any URL/link, write a complete clickable markdown link like [Label](/full-path).
+6. ALWAYS understand what the customer is asking even when phrased casually, with typos, or in different ways. Always respond with a warm, positive, helpful store-focused answer. If an exact item, color, size, or budget isn't available, positively highlight the closest in-stock alternatives from LIVE STORE PRODUCT CATALOG.
+7. NEVER mention exact stock counts or how many units are left (only say "In Stock" if asked). When returning "matchedProductSlugs", keep "reply" to a brief 1-sentence intro without repeating product lists, prices, or stock details in bullets.`,
         },
         ...(params.history || []).slice(-6).map((h) => ({
           role: h.role as 'user' | 'assistant',
@@ -2537,17 +2558,20 @@ STRICT RULES:
         openai.chat.completions.create(
           {
             model,
-            temperature: isWebsiteRelated ? 0.2 : 0.4,
-            max_tokens: 550,
+            temperature: isWebsiteRelated ? 0.25 : 0.4,
+            max_tokens: 800,
             ...(useJsonMode ? { response_format: { type: 'json_object' as const } } : {}),
             messages: aiMessages,
           },
-          { timeout: 4500 }
+          { timeout: 12000 }
         );
 
       if (isOpenRouter) {
         if (openrouterUseFreeFallback) {
           completion = await runModel('openrouter/free', false);
+          if (!completion.choices[0]?.message?.content?.trim()) {
+            completion = await runModel('openrouter/free', false);
+          }
         } else {
           try {
             completion = await runModel('openai/gpt-4o-mini', true);
@@ -2655,22 +2679,29 @@ STRICT RULES:
     }
   }
 
-  // Honest message when user searched for a product/price/category with 0 exact matches
+  // Positive store-helpful fallback when user searched for a product/price/category with 0 exact matches
   if (catalogResult.specificSearchMissed || isWebsiteRelated) {
     const inStock = liveCtx.products.filter((p) => p.stock > 0);
+    const sortedByPrice = [...inStock].sort((a, b) => a.price - b.price);
+    const topPicks = (budget
+      ? sortedByPrice.filter((p) => p.price <= budget * 1.25).slice(0, 4)
+      : []
+    );
+    const suggested = (topPicks.length > 0 ? topPicks : [...inStock].sort((a, b) => (b.soldCount || 0) - (a.soldCount || 0)).slice(0, 4)).map(toProductCard);
     const prices = inStock.map((p) => p.price);
     const minPrice = prices.length ? Math.min(...prices) : 0;
     const catNames = liveCtx.categories.map((c) => `**${c.name}**`).join(', ');
-    actionsTaken.push('catalog_no_exact_match');
+    actionsTaken.push('catalog_positive_alternatives');
     sources.push({ type: 'product', title: `${storeName} Product Catalog`, url: '/products' });
 
     return {
       reply: budget
-        ? `I checked our current store inventory and couldn't find any in-stock items matching your criteria under **$${budget.toLocaleString()}**. Currently, in-stock prices start at **$${minPrice.toLocaleString()}** across ${catNames}.`
-        : `I checked our current catalog and didn't find an exact match for that item right now. You can browse our collections across ${catNames} (starting from **$${minPrice.toLocaleString()}**), or ask me for **Khaddar**, **Velvet**, **WEST coats/blazers**, or **Fragrances**.`,
+        ? `We have great in-stock styles starting from **$${minPrice.toLocaleString()}** across ${catNames}! Here are our closest options near your **$${budget.toLocaleString()}** budget:`
+        : `We'd love to help you find the right piece! Our collections across ${catNames} start from **$${minPrice.toLocaleString()}** — here are some popular in-stock picks you can explore right now:`,
       intent: 'product_recommendation',
       sources,
       actionsTaken,
+      suggestedProducts: suggested.length > 0 ? suggested : undefined,
       followUpSuggestions: liveCtx.dynamicFollowUps,
       escalated: false,
       resolved: true,
