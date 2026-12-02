@@ -245,8 +245,18 @@ export async function POST(request: NextRequest) {
     if (result.intent && result.intent !== 'greeting') {
       aiSession.primaryIntent = result.intent;
     }
+    const actionOrderMatch = (result.actionsTaken || [])
+      .map((a) => a.match(/\bSA-\d{4}-\d{3,6}\b/i)?.[0])
+      .find(Boolean);
+    const msgOrderMatch = message.match(/\bSA-\d{4}-\d{3,6}\b/i);
     if (result.orderData?.orderNumber) {
       aiSession.orderNumberContext = result.orderData.orderNumber;
+    } else if (result.returnData?.orderNumber) {
+      aiSession.orderNumberContext = result.returnData.orderNumber;
+    } else if (actionOrderMatch) {
+      aiSession.orderNumberContext = actionOrderMatch.toUpperCase();
+    } else if (msgOrderMatch) {
+      aiSession.orderNumberContext = msgOrderMatch[0].toUpperCase();
     }
     if (result.escalated) {
       aiSession.escalated = true;

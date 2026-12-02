@@ -476,8 +476,16 @@ function normalizeUserTypos(text: string): string {
 }
 
 function extractOrderNumber(text: string): string | null {
-  const match = text.toUpperCase().match(/\bSA-\d{4}-[A-Z0-9]{3,8}\b|\bSA-[A-Z0-9]{4,}-\w+\b/);
-  return match ? match[0] : null;
+  const fullMatch = text.toUpperCase().match(/\bSA-\d{4}-[A-Z0-9]{3,8}\b|\bSA-[A-Z0-9]{4,}-\w+\b/);
+  if (fullMatch) return fullMatch[0];
+  const bareDigitsMatch = text
+    .trim()
+    .match(/^(?:order\s*(?:#|number|no\.?|id)?\s*[:#-]?\s*|#)?(\d{4,6})[.?!]*$/i);
+  if (bareDigitsMatch) return bareDigitsMatch[1];
+  const contextualDigitsMatch = text.match(
+    /\b(?:order|cancel|return|refund|track|check)\s+(?:number|no\.?|id|#)?\s*[:#-]?\s*(\d{4,6})\b/i
+  );
+  return contextualDigitsMatch ? contextualDigitsMatch[1] : null;
 }
 
 function extractEmailAddress(text: string): string | null {
@@ -517,7 +525,10 @@ async function lookupOrder(
   preferOverdue?: boolean
 ) {
   if (orderNumber) {
-    return Order.findOne({ orderNumber: new RegExp(`^${orderNumber}$`, 'i') })
+    const query = /^\d{4,6}$/.test(orderNumber.trim())
+      ? { orderNumber: new RegExp(`-${orderNumber.trim()}$`, 'i') }
+      : { orderNumber: new RegExp(`^${orderNumber.trim()}$`, 'i') };
+    return Order.findOne(query)
       .populate('items.product', 'name slug images')
       .lean();
   }
@@ -1490,7 +1501,18 @@ export async function processAIChat(params: {
   const liveCtx = await buildLiveStoreContextText();
   const storeName = liveCtx.storeName;
   const returnWindowDays = liveCtx.settings?.returnWindowDays ?? 30;
-  const detectedOrderNumber = extractOrderNumber(msg) || null;
+  const rawOrderCandidate = extractOrderNumber(msg) || null;
+  let detectedOrderNumber = rawOrderCandidate;
+  if (rawOrderCandidate && /^\d{4,6}$/.test(rawOrderCandidate)) {
+    const matchedOrderDoc = await Order.findOne({
+      orderNumber: new RegExp(`-${rawOrderCandidate}$`, 'i'),
+    })
+      .select('orderNumber')
+      .lean();
+    if (matchedOrderDoc?.orderNumber) {
+      detectedOrderNumber = matchedOrderDoc.orderNumber;
+    }
+  }
   const activeOrderContext = detectedOrderNumber || params.orderNumberContext || null;
   const activePageProduct = params.currentProductSlug
     ? liveCtx.products.find((p) => p.slug === params.currentProductSlug) || null
@@ -1499,6 +1521,65 @@ export async function processAIChat(params: {
   const historyList = params.history || [];
   const lastAssistant = [...historyList].reverse().find((m) => m.role === 'assistant');
   const lastActions = lastAssistant?.actionsTaken || [];
+
+  const isBareOrderCode =
+    Boolean(detectedOrderNumber) &&
+    /^(?:order\s*(?:#|number|no\.?|id)?\s*[:#-]?\s*|#)?(?:SA-\d{4}-\d{3,6}|\d{4,6})[.?!]*$/i.test(
+      lower.trim()
+    );
+
+  let sequenceOrderIntent: 'cancel' | 'return' | 'address' | 'track' | 'none' = 'none';
+  for (let i = historyList.length - 1; i >= Math.max(0, historyList.length - 6); i--) {
+    const h = historyList[i];
+    if (h.role === 'assistant') {
+      const acts = h.actionsTaken || [];
+      if (acts.includes('awaiting_order_for_cancel')) {
+        sequenceOrderIntent = 'cancel';
+        break;
+      }
+      if (
+        acts.some(
+          (a) =>
+            a === 'awaiting_order_for_return' ||
+            a.includes('returns-1') ||
+            a.includes('refund-1') ||
+            a.includes('faq-2')
+        )
+      ) {
+        sequenceOrderIntent = 'return';
+        break;
+      }
+      if (acts.includes('awaiting_order_for_address') || acts.includes('awaiting_new_address')) {
+        sequenceOrderIntent = 'address';
+        break;
+      }
+      if (acts.some((a) => a.startsWith('cancel_order:') || a.startsWith('request_cancel:'))) {
+        break;
+      }
+    } else if (h.role === 'user') {
+      const hl = h.content.toLowerCase();
+      if (/\bcancel\b/i.test(hl)) {
+        sequenceOrderIntent = 'cancel';
+        break;
+      }
+      if (/\b(return|refund|exchange|send back|money back)\b/i.test(hl)) {
+        sequenceOrderIntent = 'return';
+        break;
+      }
+      if (/\b(change|update|modify|edit).*(delivery address|shipping address|my address|order address)\b/i.test(hl)) {
+        sequenceOrderIntent = 'address';
+        break;
+      }
+      if (
+        /\b(where is my order|track|order status|check (?:my )?order|not arrived|delivery status|payment status|refund status|shipment|package)\b/i.test(
+          hl
+        )
+      ) {
+        sequenceOrderIntent = 'track';
+        break;
+      }
+    }
+  }
 
   const awaitingTicketEmail =
     lastActions.includes('awaiting_email_for_ticket') && Boolean(extractEmailAddress(rawMsg));
@@ -1521,15 +1602,7 @@ export async function processAIChat(params: {
     ) && !/\bstart\b|\binitiate\b|\bprocess\b|\bmy order\b/i.test(lower) && !detectedOrderNumber;
 
   const awaitingReturnOrder =
-    lastActions.some(
-      (a) =>
-        a === 'awaiting_order_for_return' ||
-        a.includes('returns-1') ||
-        a.includes('refund-1') ||
-        a.includes('faq-2')
-    ) &&
-    Boolean(detectedOrderNumber) &&
-    !/\b(where|track|tracking|shipping|address|cancel)\b/i.test(lower);
+    isBareOrderCode && sequenceOrderIntent === 'return' && !/\b(where|track|tracking|shipping|address|cancel)\b/i.test(lower);
 
   const wantsReturnAction =
     !isAskingReturnPolicy &&
@@ -1541,9 +1614,7 @@ export async function processAIChat(params: {
       ));
 
   const awaitingAddressOrder =
-    lastActions.includes('awaiting_order_for_address') &&
-    Boolean(detectedOrderNumber) &&
-    !/\b(return|refund|cancel|track)\b/i.test(lower);
+    isBareOrderCode && sequenceOrderIntent === 'address' && !/\b(return|refund|cancel|track)\b/i.test(lower);
   const awaitingNewAddress =
     lastActions.includes('awaiting_new_address') &&
     !wantsReturnAction &&
@@ -1564,9 +1635,7 @@ export async function processAIChat(params: {
     !detectedOrderNumber;
 
   const awaitingCancelOrder =
-    lastActions.includes('awaiting_order_for_cancel') &&
-    Boolean(detectedOrderNumber) &&
-    !/\b(return|refund|track|address)\b/i.test(lower);
+    isBareOrderCode && sequenceOrderIntent === 'cancel' && !/\b(return|refund|track|address)\b/i.test(lower);
 
   const wantsCancelAction =
     !isAskingCancelPolicy &&
@@ -1582,7 +1651,8 @@ export async function processAIChat(params: {
     !isAskingHowToTrack &&
     !wantsAddressChange &&
     !wantsCancelAction &&
-    (Boolean(detectedOrderNumber) ||
+    ((Boolean(detectedOrderNumber) && !isBareOrderCode) ||
+      (isBareOrderCode && sequenceOrderIntent === 'track') ||
       /\b(where is my order|show (?:me )?my order|track my order|track (?:an )?order|my order status|check (?:my )?order|order status|not arrived|has not arrived|delivery status|when will my order|my shipment|my package|payment status|refund status|is my refund|has my refund|check (?:my )?(?:payment|refund)|was (?:my|the) payment)\b/i.test(
         lower
       ) ||
@@ -2078,6 +2148,25 @@ export async function processAIChat(params: {
       followUpSuggestions: ['Browse Ready to Wear', 'View Return Policy'],
       escalated: false,
       resolved: true,
+    };
+  }
+
+  // --- BARE ORDER CODE WITHOUT PRIOR CONTEXT: ASK WHAT THEY WANT TO DO (DO NOT EXPOSE ORDER DETAILS YET) ---
+  if (isBareOrderCode && sequenceOrderIntent === 'none' && detectedOrderNumber) {
+    actionsTaken.push(`awaiting_order_intent:${detectedOrderNumber}`);
+    return {
+      reply: `I've noted Order **${detectedOrderNumber}**. What would you like me to help you with — **check its status**, **update the delivery address**, **request a return/refund**, or **cancel the order**?`,
+      intent: 'order_tracking',
+      sources: [],
+      actionsTaken,
+      followUpSuggestions: [
+        `Track ${detectedOrderNumber}`,
+        `Return ${detectedOrderNumber}`,
+        `Cancel ${detectedOrderNumber}`,
+        `Change address for ${detectedOrderNumber}`,
+      ],
+      escalated: false,
+      resolved: false,
     };
   }
 
@@ -2598,15 +2687,33 @@ STRICT RULES:
           policyIds?: string[];
           followUps?: string[];
         } | null = null;
+        const cleanedJson = rawContent.replace(/^```(?:json)?\s*|\s*```$/gi, '').trim();
         try {
-          const cleanedJson = rawContent.replace(/^```(?:json)?\s*|\s*```$/gi, '').trim();
           parsedJson = JSON.parse(cleanedJson);
         } catch {
-          parsedJson = { reply: rawContent };
+          const replyMatch = cleanedJson.match(/"reply"\s*:\s*"([\s\S]*?)(?:"\s*,\s*"(?:intent|matchedProductSlugs|policyIds|followUps)"|"\s*\}|$)/);
+          if (replyMatch?.[1]) {
+            const unescaped = replyMatch[1]
+              .replace(/\\n/g, '\n')
+              .replace(/\\"/g, '"')
+              .replace(/\\\\/g, '\\')
+              .replace(/\\t/g, ' ')
+              .trim();
+            parsedJson = { reply: unescaped };
+          } else {
+            const stripped = cleanedJson
+              .replace(/^\{\s*"reply"\s*:\s*"?/i, '')
+              .replace(/"?\s*\}\s*$/i, '')
+              .replace(/\\n/g, '\n')
+              .replace(/\\"/g, '"')
+              .trim();
+            parsedJson = { reply: stripped };
+          }
         }
 
-        const aiText = (parsedJson?.reply || rawContent)
+        const aiText = (parsedJson?.reply || '')
           .trim()
+          .replace(/\\n/g, '\n')
           .replace(/\bMongoDB\b/gi, 'our store system')
           .replace(/\bStripe\b/gi, 'online payment');
 
