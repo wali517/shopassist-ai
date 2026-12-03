@@ -1,7 +1,7 @@
 import { unstable_cache } from 'next/cache';
 import OpenAI from 'openai';
 import { z } from 'zod';
-import { addDays, differenceInDays } from 'date-fns';
+import { addDays, differenceInDays, subDays } from 'date-fns';
 import connectDB from '@/lib/mongodb';
 import Order, { OrderStatus } from '@/lib/models/Order';
 import Product from '@/lib/models/Product';
@@ -14,17 +14,6 @@ import User from '@/lib/models/User';
 import { IPendingOrderDraft } from '@/lib/models/AISession';
 import { matchPoliciesFromDB, getPoliciesFromDB, PolicyDocument } from '@/lib/policies';
 import { sendOrderConfirmationEmail, sendOrderTrackingEmail, sendReturnEmail, sendStoreEmail } from '@/lib/email';
-import {
-  extractOrderNumber,
-  buildOrderNumberQuery,
-  isOrderOwnedByCustomer,
-  formatOrderSummary,
-  executeAuthorizedOrderToolWithStore,
-  buildOrderToolChatResult,
-  sanitizeTrackingUrl,
-  type OrderLookupStore,
-  type OrderTrackingRecord,
-} from '@/lib/orderTracking';
 
 export interface AIProductCard {
   id: string;
@@ -84,7 +73,6 @@ export interface AIProcessResult {
   ticketNumber?: string;
   followUpSuggestions?: string[];
   pendingOrder?: IPendingOrderDraft | null;
-  orderNumberContext?: string | null;
   escalated: boolean;
   resolved: boolean;
 }
@@ -493,6 +481,19 @@ function normalizeUserTypos(text: string): string {
   });
 }
 
+function extractOrderNumber(text: string): string | null {
+  const fullMatch = text.toUpperCase().match(/\bSA-\d{4}-[A-Z0-9]{3,8}\b|\bSA-[A-Z0-9]{4,}-\w+\b/);
+  if (fullMatch) return fullMatch[0];
+  const bareDigitsMatch = text
+    .trim()
+    .match(/^(?:my\s+)?(?:order\s*(?:#|number|num|no\.?|id)?\s*(?:is|was|:|#|-)?\s*|#)?(\d{4,6})[.?!]*$/i);
+  if (bareDigitsMatch) return bareDigitsMatch[1];
+  const contextualDigitsMatch = text.match(
+    /\b(?:order|cancel|return|refund|track|check)\s+(?:number|num|no\.?|id|#)?\s*(?:is|was|:|#|-)?\s*(\d{4,6})\b/i
+  );
+  return contextualDigitsMatch ? contextualDigitsMatch[1] : null;
+}
+
 function extractEmailAddress(text: string): string | null {
   const match = text.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/);
   return match ? match[0].toLowerCase() : null;
@@ -530,18 +531,12 @@ async function lookupOrder(
   preferOverdue?: boolean
 ) {
   if (orderNumber) {
-    const query = buildOrderNumberQuery(orderNumber);
-    const matches = await Order.find(query)
-      .limit(10)
+    const query = /^\d{4,6}$/.test(orderNumber.trim())
+      ? { orderNumber: new RegExp(`-${orderNumber.trim()}$`, 'i') }
+      : { orderNumber: new RegExp(`^${orderNumber.trim()}$`, 'i') };
+    return Order.findOne(query)
       .populate('items.product', 'name slug images')
       .lean();
-    if (matches.length === 0) return null;
-    if (userId || email) {
-      const owned = matches.filter((o) => isOrderOwnedByCustomer(o, userId, email));
-      if (owned.length === 1) return owned[0];
-      if (owned.length > 1) return null;
-    }
-    return matches.length === 1 ? matches[0] : null;
   }
   if (!userId && !email) return null;
 
@@ -600,35 +595,40 @@ const OrderToolArgsSchema = z.object({
   selectionIndex: z.number().int().min(1).max(10).optional(),
 });
 
-export { isOrderOwnedByCustomer };
+export function isOrderOwnedByCustomer(
+  order: {
+    user?: unknown;
+    guestEmail?: string | null;
+    shippingAddress?: { email?: string | null } | null;
+  },
+  userId?: string,
+  userEmail?: string
+): boolean {
+  const normalizedEmail = userEmail?.trim().toLowerCase();
+  const orderUserId = order.user ? String(order.user) : undefined;
+  const orderGuestEmail = order.guestEmail?.trim().toLowerCase();
+  const orderShipEmail = order.shippingAddress?.email?.trim().toLowerCase();
 
-const mongoOrderLookupStore: OrderLookupStore = {
-  async findByReference(orderNumber: string): Promise<OrderTrackingRecord[]> {
-    const query = buildOrderNumberQuery(orderNumber);
-    const docs = await Order.find(query)
-      .sort({ createdAt: -1 })
-      .limit(10)
-      .populate('items.product', 'name slug images')
-      .lean();
-    return docs as unknown as OrderTrackingRecord[];
-  },
-  async findByCustomer(filter: { userId?: string; userEmail?: string; limit?: number }): Promise<OrderTrackingRecord[]> {
-    const baseFilter = filter.userId
-      ? { user: filter.userId }
-      : {
-          $or: [
-            { guestEmail: filter.userEmail!.toLowerCase() },
-            { 'shippingAddress.email': filter.userEmail!.toLowerCase() },
-          ],
-        };
-    const docs = await Order.find(baseFilter)
-      .sort({ createdAt: -1 })
-      .limit(filter.limit ?? 6)
-      .populate('items.product', 'name slug images')
-      .lean();
-    return docs as unknown as OrderTrackingRecord[];
-  },
-};
+  if (userId) {
+    if (orderUserId && orderUserId === userId) return true;
+    if (normalizedEmail && (orderGuestEmail === normalizedEmail || orderShipEmail === normalizedEmail)) {
+      return true;
+    }
+    return false;
+  }
+
+  // Guest: require verified email matching the order; orderNumber alone is never sufficient
+  if (!normalizedEmail) return false;
+  return orderGuestEmail === normalizedEmail || orderShipEmail === normalizedEmail;
+}
+
+type AuthorizedOrderToolResult =
+  | { kind: 'ok'; order: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>; toolName: 'get_order_tracking' | 'get_order_details' }
+  | { kind: 'multiple'; orders: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>[]; toolName: 'get_order_tracking' | 'get_order_details' }
+  | { kind: 'need_order_or_login'; toolName: 'get_order_tracking' | 'get_order_details' }
+  | { kind: 'need_verification'; orderNumber: string; toolName: 'get_order_tracking' | 'get_order_details' }
+  | { kind: 'unauthorized'; orderNumber: string; toolName: 'get_order_tracking' | 'get_order_details' }
+  | { kind: 'not_found'; queryLabel?: string; toolName: 'get_order_tracking' | 'get_order_details' };
 
 async function executeAuthorizedOrderTool(params: {
   toolName: 'get_order_tracking' | 'get_order_details';
@@ -638,8 +638,242 @@ async function executeAuthorizedOrderTool(params: {
   userId?: string;
   userEmail?: string;
   preferActive?: boolean;
-}) {
-  return executeAuthorizedOrderToolWithStore(params, mongoOrderLookupStore);
+}): Promise<AuthorizedOrderToolResult> {
+  const { toolName, orderNumber, timeHint, selectionIndex, userId, userEmail, preferActive } = params;
+
+  if (orderNumber) {
+    if (!userId && !userEmail) {
+      return { kind: 'need_verification', orderNumber, toolName };
+    }
+    const order = await lookupOrder(orderNumber, userId, userEmail);
+    if (!order) {
+      return { kind: 'not_found', queryLabel: orderNumber, toolName };
+    }
+    if (!isOrderOwnedByCustomer(order, userId, userEmail)) {
+      return { kind: 'unauthorized', orderNumber: order.orderNumber, toolName };
+    }
+    return { kind: 'ok', order, toolName };
+  }
+
+  if (!userId && !userEmail) {
+    return { kind: 'need_order_or_login', toolName };
+  }
+
+  const baseFilter = userId
+    ? { user: userId }
+    : {
+        $or: [
+          { guestEmail: userEmail!.toLowerCase() },
+          { 'shippingAddress.email': userEmail!.toLowerCase() },
+        ],
+      };
+
+  const customerOrders = await Order.find(baseFilter)
+    .sort({ createdAt: -1 })
+    .limit(6)
+    .populate('items.product', 'name slug images')
+    .lean();
+
+  if (customerOrders.length === 0) {
+    return { kind: 'not_found', queryLabel: 'your account', toolName };
+  }
+
+  if (selectionIndex && selectionIndex >= 1 && selectionIndex <= customerOrders.length) {
+    return { kind: 'ok', order: customerOrders[selectionIndex - 1], toolName };
+  }
+
+  if (timeHint === 'yesterday') {
+    const yesterday = subDays(new Date(), 1);
+    const yDateStr = yesterday.toDateString();
+    const yOrder = customerOrders.find((o) => new Date(o.createdAt).toDateString() === yDateStr);
+    if (yOrder) return { kind: 'ok', order: yOrder, toolName };
+  }
+
+  if (timeHint === 'today') {
+    const todayStr = new Date().toDateString();
+    const tOrder = customerOrders.find((o) => new Date(o.createdAt).toDateString() === todayStr);
+    if (tOrder) return { kind: 'ok', order: tOrder, toolName };
+  }
+
+  if (customerOrders.length === 1 || timeHint === 'latest' || timeHint === 'recent') {
+    return { kind: 'ok', order: customerOrders[0], toolName };
+  }
+
+  if (preferActive) {
+    const activeOrders = customerOrders.filter((o) =>
+      ['shipped', 'processing', 'confirmed', 'pending'].includes(o.status)
+    );
+    if (activeOrders.length === 1) {
+      return { kind: 'ok', order: activeOrders[0], toolName };
+    }
+  }
+
+  return { kind: 'multiple', orders: customerOrders, toolName };
+}
+
+function buildOrderToolChatResult(params: {
+  toolResult: AuthorizedOrderToolResult;
+  sources: AISource[];
+  actionsTaken: string[];
+  queryContext?: string | null;
+}): AIProcessResult {
+  const { toolResult, sources, actionsTaken, queryContext } = params;
+  actionsTaken.push(`tool:${toolResult.toolName}`);
+
+  if (toolResult.kind === 'need_order_or_login') {
+    actionsTaken.push('awaiting_order_for_tracking');
+    return {
+      reply:
+        'I can check your order and courier delivery status right away! Please share your **Order Number** (such as `SA-2026-1001`), or sign in to your account.',
+      intent: 'order_tracking',
+      sources,
+      actionsTaken,
+      followUpSuggestions: ['How can I track my order?', 'View Shipping Policy', 'Talk to support specialist'],
+      escalated: false,
+      resolved: false,
+    };
+  }
+
+  if (toolResult.kind === 'need_verification') {
+    actionsTaken.push('awaiting_email_for_order_verification');
+    return {
+      reply: `To protect your privacy, please sign in to your account or reply with the **checkout email address** used for Order **${toolResult.orderNumber}** so I can verify ownership and share your order status.`,
+      intent: 'order_tracking',
+      sources,
+      actionsTaken,
+      followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
+      escalated: false,
+      resolved: false,
+    };
+  }
+
+  if (toolResult.kind === 'unauthorized') {
+    return {
+      reply: `For your security, I cannot display details for Order **${toolResult.orderNumber}** because it does not match your signed-in account or verified email. Please sign in with the account used to place the order or verify on the [Track Order](/track-order) page.`,
+      intent: 'order_tracking',
+      sources,
+      actionsTaken: [...actionsTaken, `unauthorized_order_lookup:${toolResult.orderNumber}`],
+      followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
+      escalated: false,
+      resolved: false,
+    };
+  }
+
+  if (toolResult.kind === 'not_found') {
+    actionsTaken.push('awaiting_order_for_tracking');
+    return {
+      reply: `I couldn't find an order matching **${toolResult.queryLabel || queryContext || 'your account'}**. Please double-check the order number from your confirmation email, or open the [Track Order](/track-order) page.`,
+      intent: 'order_tracking',
+      sources,
+      actionsTaken,
+      followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
+      escalated: false,
+      resolved: false,
+    };
+  }
+
+  if (toolResult.kind === 'multiple') {
+    actionsTaken.push('awaiting_order_selection');
+    const orderLines = toolResult.orders
+      .slice(0, 4)
+      .map(
+        (o) =>
+          `• **${o.orderNumber}** — ${o.status.toUpperCase()} ($${o.total.toLocaleString()}, placed ${new Date(o.createdAt).toDateString()})`
+      )
+      .join('\n');
+    return {
+      reply: `I found **${toolResult.orders.length}** recent orders on your account. Which one would you like me to check?\n\n${orderLines}`,
+      intent: 'order_tracking',
+      sources,
+      actionsTaken,
+      followUpSuggestions: toolResult.orders.slice(0, 3).map((o) => `Track ${o.orderNumber}`),
+      escalated: false,
+      resolved: false,
+    };
+  }
+
+  const order = toolResult.order;
+  const summary = formatOrderSummary(order);
+  actionsTaken.push(`track_order:${order.orderNumber}`);
+  sources.push({
+    type: 'order',
+    title: `Order ${order.orderNumber}`,
+    url: `/track-order?order=${order.orderNumber}`,
+  });
+
+  let reply = '';
+  if (summary.paymentStatus === 'failed') {
+    const declineNote =
+      [...(order.statusHistory || [])].reverse().find((h) => /declined|failed/i.test(h.note || ''))?.note ||
+      'Payment was declined or not completed.';
+    reply = `${declineNote} No charge was captured.`;
+  } else if (summary.isDelayed) {
+    reply =
+      `${order.notes ? `**Delay Reason:** ${order.notes}\n\n` : ''}` +
+      `Would you like me to **escalate this to our support team** for priority courier follow-up?`;
+  } else {
+    const etaNote = summary.estimatedDelivery ? ` · **Expected Delivery:** ${summary.estimatedDelivery}` : '';
+    const trackingNote = summary.trackingNumber
+      ? ` · **Tracking:** \`${summary.trackingNumber}\` (${summary.carrier || 'UPS Express'})`
+      : '';
+    reply = `Order **${summary.orderNumber}** is currently **${summary.status.toUpperCase()}**${trackingNote}${etaNote}.`;
+  }
+
+  return {
+    reply,
+    intent: 'order_tracking',
+    sources,
+    actionsTaken,
+    orderData: summary,
+    followUpSuggestions:
+      summary.status === 'delivered'
+        ? [`Return order ${summary.orderNumber}`, 'Browse Ready to Wear']
+        : summary.isDelayed
+          ? ['Escalate to support team', 'View Shipping Policy']
+          : ['pending', 'confirmed'].includes(summary.status)
+            ? ['Change delivery address', `Cancel order ${summary.orderNumber}`, 'View Return Policy']
+            : ['Track another order', 'View Return Policy'],
+    escalated: false,
+    resolved: true,
+  };
+}
+
+function formatOrderSummary(
+  order: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>
+): AIOrderSummary {
+  const now = new Date();
+  const isDelayed = Boolean(
+    order.estimatedDelivery &&
+    new Date(order.estimatedDelivery) < now &&
+    !['delivered', 'cancelled', 'refunded'].includes(order.status)
+  );
+  return {
+    orderNumber: order.orderNumber,
+    status: order.status,
+    paymentStatus: order.paymentStatus,
+    refundAmount: order.refundAmount,
+    orderDate: new Date(order.createdAt).toDateString(),
+    estimatedDelivery: order.estimatedDelivery
+      ? new Date(order.estimatedDelivery).toDateString()
+      : undefined,
+    trackingNumber: order.trackingNumber,
+    carrier: order.trackingCarrier,
+    isDelayed,
+    total: order.total,
+    items: order.items.map((i) => ({
+      name: i.name,
+      quantity: i.quantity,
+      price: i.price,
+      size: i.size,
+      image: i.image,
+    })),
+    shippingAddress: {
+      name: order.shippingAddress.name,
+      street: order.shippingAddress.street,
+      city: order.shippingAddress.city,
+      province: order.shippingAddress.province,
+    },
+  };
 }
 
 function toProductCard(p: LiveProductRecord): AIProductCard {
@@ -1926,7 +2160,19 @@ export async function processAIChat(params: {
   const liveCtx = await buildLiveStoreContextText();
   const storeName = liveCtx.storeName;
   const returnWindowDays = liveCtx.settings?.returnWindowDays ?? 30;
-  const detectedOrderNumber = extractOrderNumber(msg) || null;
+  const rawOrderCandidate = extractOrderNumber(msg) || null;
+  let detectedOrderNumber = rawOrderCandidate;
+  let resolvedOrderExists = false;
+  if (rawOrderCandidate) {
+    const orderQuery = /^\d{4,6}$/.test(rawOrderCandidate)
+      ? { orderNumber: new RegExp(`-${rawOrderCandidate}$`, 'i') }
+      : { orderNumber: new RegExp(`^${rawOrderCandidate}$`, 'i') };
+    const matchedOrderDoc = await Order.findOne(orderQuery).select('orderNumber').lean();
+    if (matchedOrderDoc?.orderNumber) {
+      detectedOrderNumber = matchedOrderDoc.orderNumber;
+      resolvedOrderExists = true;
+    }
+  }
   const activeOrderContext = detectedOrderNumber || params.orderNumberContext || null;
   const activePageProduct = params.currentProductSlug
     ? liveCtx.products.find((p) => p.slug === params.currentProductSlug) || null
@@ -1967,12 +2213,7 @@ export async function processAIChat(params: {
         sequenceOrderIntent = 'address';
         break;
       }
-      if (
-        acts.includes('awaiting_order_for_tracking') ||
-        acts.includes('awaiting_order_selection') ||
-        acts.includes('tracking_guide') ||
-        acts.some((a) => a.startsWith('track_order:'))
-      ) {
+      if (acts.includes('awaiting_order_for_tracking') || acts.includes('awaiting_order_selection')) {
         sequenceOrderIntent = 'track';
         break;
       }
@@ -2720,28 +2961,20 @@ export async function processAIChat(params: {
     const latestOrder = params.userId || params.userEmail ? await lookupOrder(null, params.userId, params.userEmail) : null;
     const baseGuide =
       `You can track your order anytime in three ways:\n` +
-      `1. **Track Order Page** — Open Track Order, enter your **Order Number** and checkout **Email Address** to see live courier status.\n` +
+      `1. **Track Order Page** — Open Track Order, enter your **Order Number** (e.g., \`SA-2026-1001\`) and checkout **Email Address** to see live courier status.\n` +
       `2. **Your Account** — Sign in and open **Profile & Orders** for full order history and status updates.\n` +
       `3. **Right Here in Chat** — Paste your order number here and I’ll check your order details right away!`;
 
     if (latestOrder) {
-      const summary = formatOrderSummary(latestOrder as unknown as OrderTrackingRecord);
-      actionsTaken.push(`track_order:${latestOrder.orderNumber}`, 'awaiting_order_for_tracking');
-      const orderUrl = sanitizeTrackingUrl(latestOrder.trackingUrl);
+      const summary = formatOrderSummary(latestOrder);
+      actionsTaken.push(`track_order:${latestOrder.orderNumber}`);
       return {
         reply: `${baseGuide}\n\nI also checked your most recent order **${summary.orderNumber}** — status is **${summary.status.toUpperCase()}** (${summary.carrier || 'UPS Express'}: \`${summary.trackingNumber || 'Pending'}\`).`,
         intent: 'order_tracking',
-        sources: [
-          {
-            type: 'order',
-            title: `Order ${latestOrder.orderNumber}`,
-            ...(orderUrl ? { url: orderUrl } : {}),
-          },
-        ],
+        sources: [{ type: 'order', title: `Order ${latestOrder.orderNumber}`, url: `/track-order?order=${latestOrder.orderNumber}` }],
         actionsTaken,
         orderData: summary,
-        orderNumberContext: latestOrder.orderNumber,
-        followUpSuggestions: ['Track another order', 'Talk to support specialist'],
+        followUpSuggestions: ['View Shipping & Returns', 'Browse Ready to Wear'],
         escalated: false,
         resolved: true,
       };
@@ -2750,9 +2983,9 @@ export async function processAIChat(params: {
     return {
       reply: baseGuide,
       intent: 'order_tracking',
-      sources: [{ type: 'policy', title: 'Track Order', url: '/track-order' }],
-      actionsTaken: ['tracking_guide', 'awaiting_order_for_tracking'],
-      followUpSuggestions: ['Talk to support specialist'],
+      sources: [{ type: 'policy', title: 'Shipping & Order Tracking', url: '/track-order' }],
+      actionsTaken: ['tracking_guide'],
+      followUpSuggestions: ['View Shipping & Returns', 'Browse Ready to Wear'],
       escalated: false,
       resolved: true,
     };
@@ -2933,27 +3166,24 @@ export async function processAIChat(params: {
 
   // --- BARE ORDER CODE WITHOUT PRIOR CONTEXT: VERIFY IN MONGODB, DO NOT EXPOSE ORDER DETAILS YET ---
   if (isBareOrderCode && sequenceOrderIntent === 'none' && detectedOrderNumber) {
-    const resolvedOrderExists = Boolean(await Order.exists(buildOrderNumberQuery(detectedOrderNumber)));
     if (!resolvedOrderExists) {
       actionsTaken.push(`order_not_found:${detectedOrderNumber}`);
       return {
-        reply: `I couldn't find an order matching **${detectedOrderNumber}** in our store records. Please double-check your order number and share the correct reference.`,
+        reply: `I couldn't find an order matching **${detectedOrderNumber}** in our store records. Please double-check your order number (for example \`SA-2026-1001\`) and share it again.`,
         intent: 'order_tracking',
         sources: [],
         actionsTaken,
-        orderNumberContext: null,
-        followUpSuggestions: ['Talk to support specialist'],
+        followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
         escalated: false,
         resolved: false,
       };
     }
     actionsTaken.push(`awaiting_order_intent:${detectedOrderNumber}`);
     return {
-      reply: `I've noted order reference **${detectedOrderNumber}**. What would you like me to help you with — **check its status**, **update the delivery address**, **request a return/refund**, or **cancel the order**?`,
+      reply: `I've noted Order **${detectedOrderNumber}**. What would you like me to help you with — **check its status**, **update the delivery address**, **request a return/refund**, or **cancel the order**?`,
       intent: 'order_tracking',
       sources: [],
       actionsTaken,
-      orderNumberContext: detectedOrderNumber,
       followUpSuggestions: [
         `Track ${detectedOrderNumber}`,
         `Return ${detectedOrderNumber}`,
@@ -2967,6 +3197,11 @@ export async function processAIChat(params: {
 
   // --- HANDLE LIVE ORDER STATUS TRACKING ---
   if (wantsTrackingStatus) {
+    const dbShipping = await getPoliciesFromDB('shipping');
+    if (dbShipping[0]) {
+      sources.push({ type: 'policy', title: dbShipping[0].title, url: '/policies/shipping' });
+    }
+
     const preferActive = /\b(not arrived|has not arrived|where is|delayed|pending|check it|waiting|nahi aya|nahi aaya|nahi mila|nahi mili|kahan|on the way)\b/i.test(
       lower
     );
@@ -3007,14 +3242,14 @@ export async function processAIChat(params: {
         : params.history
     )
     : {
-      matches: [],
-      exactFollowUpMatch: null,
-      specificSearchMissed: false,
-      budget: {},
-      saleRequested: false,
-      wantsCheapest: false,
-      wantsMostExpensive: false,
-    };
+        matches: [],
+        exactFollowUpMatch: null,
+        specificSearchMissed: false,
+        budget: {},
+        saleRequested: false,
+        wantsCheapest: false,
+        wantsMostExpensive: false,
+      };
 
   const matchedPolicies = isWebsiteRelated ? await matchPoliciesFromDB(msg) : [];
   const budget = catalogResult.budget.max;
@@ -3121,9 +3356,10 @@ export async function processAIChat(params: {
                 : latestRet.status.toUpperCase()
         : null;
       infoSections.push(
-        `**Payment & Refund Status for Order ${orderForPayment.orderNumber}:**\n• **Order Status:** ${orderForPayment.status.toUpperCase()}\n• **Payment Status:** ${orderForPayment.paymentStatus.toUpperCase()}\n• **Order Total:** $${orderForPayment.total.toLocaleString()}${latestRet
-          ? `\n• **Refund Request:** ${latestRet.returnNumber} (${retLabel}) — $${latestRet.refundAmount.toLocaleString()}`
-          : ''
+        `**Payment & Refund Status for Order ${orderForPayment.orderNumber}:**\n• **Order Status:** ${orderForPayment.status.toUpperCase()}\n• **Payment Status:** ${orderForPayment.paymentStatus.toUpperCase()}\n• **Order Total:** $${orderForPayment.total.toLocaleString()}${
+          latestRet
+            ? `\n• **Refund Request:** ${latestRet.returnNumber} (${retLabel}) — $${latestRet.refundAmount.toLocaleString()}`
+            : ''
         }`
       );
     } else {
@@ -3345,22 +3581,20 @@ export async function processAIChat(params: {
         apiKey: configuredAiKey,
         ...(isOpenRouter
           ? {
-            baseURL: 'https://openrouter.ai/api/v1',
-            defaultHeaders: {
-              'HTTP-Referer':
-                process.env.NEXT_PUBLIC_APP_URL ||
-                (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'https://shopassistai.com'),
-              'X-Title': storeName,
-            },
-          }
+              baseURL: 'https://openrouter.ai/api/v1',
+              defaultHeaders: {
+                'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000',
+                'X-Title': storeName,
+              },
+            }
           : {}),
       });
 
       const verifiedPoliciesNote =
         matchedPolicies.length > 0
           ? `VERIFIED STORE POLICIES FOR THIS QUERY:\n${matchedPolicies
-            .map((p) => `- ${p.title} (${p.section}): ${p.summary}`)
-            .join('\n')}`
+              .map((p) => `- ${p.title} (${p.section}): ${p.summary}`)
+              .join('\n')}`
           : '';
 
       const activeProductNote = activePageProduct

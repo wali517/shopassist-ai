@@ -195,7 +195,7 @@ export async function POST(request: NextRequest) {
     const sessionId = incomingSessionId || `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
     let aiSession = await AISession.findOne({ sessionId });
-    if (aiSession && aiSession.user && (!effectiveUserId || String(aiSession.user) !== effectiveUserId)) {
+    if (aiSession && aiSession.user && effectiveUserId && String(aiSession.user) !== effectiveUserId) {
       return NextResponse.json({ success: false, error: 'Forbidden session access' }, { status: 403 });
     }
     if (!aiSession) {
@@ -206,8 +206,6 @@ export async function POST(request: NextRequest) {
         messages: [],
         orderNumberContext,
       });
-    } else if (effectiveUserId && !aiSession.user) {
-      aiSession.user = effectiveUserId as unknown as typeof aiSession.user;
     }
 
     const emailInMessage = message.match(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i)?.[0]?.toLowerCase();
@@ -279,10 +277,6 @@ export async function POST(request: NextRequest) {
       aiSession.orderNumberContext = result.orderData.orderNumber;
     } else if (result.returnData?.orderNumber) {
       aiSession.orderNumberContext = result.returnData.orderNumber;
-    } else if (result.orderNumberContext === null) {
-      aiSession.orderNumberContext = undefined;
-    } else if (result.orderNumberContext) {
-      aiSession.orderNumberContext = result.orderNumberContext;
     } else if (actionOrderMatch) {
       aiSession.orderNumberContext = actionOrderMatch.toUpperCase();
     } else if (msgOrderMatch) {
@@ -299,7 +293,6 @@ export async function POST(request: NextRequest) {
 
     const clientResult = { ...result };
     delete clientResult.pendingOrder;
-    delete clientResult.orderNumberContext;
 
     return NextResponse.json({
       success: true,

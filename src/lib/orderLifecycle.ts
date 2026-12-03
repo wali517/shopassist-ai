@@ -153,12 +153,12 @@ export async function syncOrderStripeFailure(params: {
 export async function refundOrderPayment(params: {
   order: IOrder;
   actor: 'customer' | 'admin' | 'ai' | 'webhook';
-  amountUSD?: number;
+  amountPKR?: number;
   note?: string;
   preserveCancelledStatus?: boolean;
 }) {
-  const { order, actor, amountUSD, note, preserveCancelledStatus = false } = params;
-  const refundAmt = amountUSD && amountUSD > 0 ? amountUSD : order.total;
+  const { order, actor, amountPKR, note, preserveCancelledStatus = false } = params;
+  const refundAmt = amountPKR && amountPKR > 0 ? amountPKR : order.total;
   let refundId = order.refundReference;
   let refundNote = note || '';
   let isLiveStripeRefund = false;
@@ -166,7 +166,7 @@ export async function refundOrderPayment(params: {
   if (order.paymentMethod === 'stripe' && order.stripePaymentIntentId?.startsWith('pi_')) {
     const stripeRes = await refundStripePaymentIntent({
       paymentIntentId: order.stripePaymentIntentId,
-      amountUSD: amountUSD && amountUSD > 0 ? amountUSD : undefined,
+      amountPKR: amountPKR && amountPKR > 0 ? amountPKR : undefined,
       reason: 'requested_by_customer',
       metadata: {
         orderNumber: order.orderNumber,
@@ -178,7 +178,7 @@ export async function refundOrderPayment(params: {
       isLiveStripeRefund = true;
       order.paymentStatus = 'refunded';
       order.refundReference = refundId;
-      order.refundAmount = stripeRes.amountRefundedUSD || refundAmt;
+      order.refundAmount = stripeRes.amountRefundedPKR || refundAmt;
       refundNote = refundNote || stripeRes.note;
     } else if (stripeRes.canceledIntent) {
       refundNote = refundNote || stripeRes.note;
@@ -278,7 +278,7 @@ export async function cancelAndRefundOrder(params: {
       if (stripeRes.refunded && stripeRes.refundId) {
         order.paymentStatus = 'refunded';
         order.refundReference = stripeRes.refundId;
-        order.refundAmount = stripeRes.amountRefundedUSD || order.total;
+        order.refundAmount = stripeRes.amountRefundedPKR || order.total;
         refunded = true;
         refundReference = stripeRes.refundId;
         refundNote = stripeRes.note;

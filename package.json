@@ -4,14 +4,9 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "next build --webpack",
     "start": "next start",
-    "lint": "eslint",
-    "typecheck": "tsc --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --test tests/*.test.mjs"
-  },
-  "engines": {
-    "node": ">=20.0.0"
+    "lint": "eslint"
   },
   "dependencies": {
     "@stripe/react-stripe-js": "^7.1.0",

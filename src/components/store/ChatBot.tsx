@@ -464,52 +464,22 @@ export default function ChatBot() {
                     </div>
                   )}
 
-                  {/* Source References */}
+                  {/* Policy Source References */}
                   {m.sources && m.sources.length > 0 && (
                     <div className="mt-2.5 pt-2 border-t border-gray-200 flex flex-wrap gap-1.5">
                       <span className="text-[10px] font-semibold uppercase text-gray-500 flex items-center gap-1">
                         <Sparkles size={10} /> Sources:
                       </span>
-                      {m.sources.map((src, i) => {
-                        const rawUrl = src.url?.trim();
-                        const safeUrl = rawUrl
-                          ? rawUrl.replace(/^https?:\/\/localhost(?::\d+)?/i, '') || undefined
-                          : undefined;
-                        if (!safeUrl) {
-                          return (
-                            <span
-                              key={i}
-                              className="text-[10px] bg-white border border-gray-300 px-2 py-0.5 rounded-full text-[#222222]"
-                            >
-                              {src.title}
-                            </span>
-                          );
-                        }
-                        if (/^https?:\/\//i.test(safeUrl)) {
-                          return (
-                            <a
-                              key={i}
-                              href={safeUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-[10px] bg-white border border-gray-300 px-2 py-0.5 rounded-full text-[#222222] hover:border-black inline-flex items-center gap-1"
-                            >
-                              {src.title}
-                              <ExternalLink size={9} />
-                            </a>
-                          );
-                        }
-                        return (
-                          <Link
-                            key={i}
-                            href={safeUrl}
-                            onClick={() => setIsOpen(false)}
-                            className="text-[10px] bg-white border border-gray-300 px-2 py-0.5 rounded-full text-[#222222] hover:border-black"
-                          >
-                            {src.title}
-                          </Link>
-                        );
-                      })}
+                      {m.sources.map((src, i) => (
+                        <Link
+                          key={i}
+                          href={src.url || '/faq'}
+                          onClick={() => setIsOpen(false)}
+                          className="text-[10px] bg-white border border-gray-300 px-2 py-0.5 rounded-full text-[#222222] hover:border-black"
+                        >
+                          {src.title}
+                        </Link>
+                      ))}
                     </div>
                   )}
                 </div>

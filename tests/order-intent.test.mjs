@@ -5,7 +5,7 @@ import {
   extractOrderTimeAndSelectionHints,
   isOrderStatusOrTrackingIntent,
   selectOrderToolName,
-} from '../.test-dist/aiIntent.js';
+} from '../src/lib/aiIntent.ts';
 
 const ORDER_TRACKING_PHRASINGS = [
   'PLEASE TELL ME THE STATUS OF MY ORDER',

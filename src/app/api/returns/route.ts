@@ -127,7 +127,7 @@ export async function POST(request: NextRequest) {
       const stripeRes = await refundOrderPayment({
         order,
         actor: 'customer',
-        amountUSD: refundAmount,
+        amountPKR: refundAmount,
         note: `Return ${returnNumber} submitted — automatic Stripe refund processed`,
       });
       if (stripeRes.refunded && stripeRes.refundReference) {

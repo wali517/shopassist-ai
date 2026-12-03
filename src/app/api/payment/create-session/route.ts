@@ -98,7 +98,7 @@ export async function POST(request: NextRequest) {
     });
 
     const paymentIntent = await createCardPaymentIntent({
-      amountUSD: total,
+      amountPKR: total,
       orderNumber,
       orderId: order._id.toString(),
       customerEmail: shippingAddress.email,

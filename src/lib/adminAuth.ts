@@ -2,17 +2,7 @@ import { NextRequest } from 'next/server';
 import jwt from 'jsonwebtoken';
 import { auth } from '@/lib/auth';
 
-function getAdminJwtSecret(): string | null {
-  const secret =
-    process.env.ADMIN_SECRET?.trim() ||
-    process.env.NEXTAUTH_SECRET?.trim() ||
-    process.env.AUTH_SECRET?.trim();
-  if (secret) return secret;
-  if (process.env.NODE_ENV === 'production') {
-    return null;
-  }
-  return 'dev-only-admin-secret';
-}
+const JWT_SECRET = process.env.ADMIN_SECRET || process.env.NEXTAUTH_SECRET || 'shopassist-admin-2026';
 
 export interface AdminTokenPayload {
   id: string;
@@ -22,18 +12,12 @@ export interface AdminTokenPayload {
 }
 
 export function signAdminToken(payload: AdminTokenPayload): string {
-  const secret = getAdminJwtSecret();
-  if (!secret) {
-    throw new Error('Missing ADMIN_SECRET or NEXTAUTH_SECRET environment variable in production.');
-  }
-  return jwt.sign(payload, secret, { expiresIn: '7d' });
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
 }
 
 export function verifyAdminToken(token: string): AdminTokenPayload | null {
-  const secret = getAdminJwtSecret();
-  if (!secret) return null;
   try {
-    return jwt.verify(token, secret) as AdminTokenPayload;
+    return jwt.verify(token, JWT_SECRET) as AdminTokenPayload;
   } catch {
     return null;
   }

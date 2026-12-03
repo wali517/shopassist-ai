@@ -1,5 +1,5 @@
 import { unstable_cache } from 'next/cache';
-import connectDB, { sanitizeMongoError } from '@/lib/mongodb';
+import connectDB from '@/lib/mongodb';
 import Category from '@/lib/models/Category';
 import Product from '@/lib/models/Product';
 import StoreContent from '@/lib/models/StoreContent';
@@ -9,18 +9,7 @@ import type { PublicStoreSettings, LiveCategory, StorefrontContentData } from '@
 import type { StoreProductCardData } from '@/components/store/ProductCard';
 
 function serializePlain<T>(doc: T): T {
-  if (doc === undefined || doc === null) return doc;
   return JSON.parse(JSON.stringify(doc)) as T;
-}
-
-async function runWithServerDiagnostics<T>(scope: string, fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (err) {
-    const safeErr = sanitizeMongoError(err);
-    console.error(`[SSR:${scope}] ${safeErr.name}: ${safeErr.message}`);
-    throw safeErr;
-  }
 }
 
 const CARD_FIELDS =
@@ -33,102 +22,100 @@ export interface ServerStoreBootstrap {
 }
 
 export const getServerStoreBootstrap = unstable_cache(
-  async (): Promise<ServerStoreBootstrap> =>
-    runWithServerDiagnostics('getServerStoreBootstrap', async () => {
-      await connectDB();
-      await ensureSeeded();
+  async (): Promise<ServerStoreBootstrap> => {
+    await connectDB();
+    await ensureSeeded();
 
-      const [settingsDoc, categoryDocs, countAgg, contentDoc] = await Promise.all([
-        StoreSettings.findOne({ key: 'global' }).select('-smtpPass -__v').lean(),
-        Category.find({ isActive: true }).select('-__v').sort({ sortOrder: 1, name: 1 }).lean(),
-        Product.aggregate([{ $match: { isActive: true } }, { $group: { _id: '$category', count: { $sum: 1 } } }]),
-        StoreContent.findOne({ key: 'global' }).select('-__v').lean(),
-      ]);
+    const [settingsDoc, categoryDocs, countAgg, contentDoc] = await Promise.all([
+      StoreSettings.findOne({ key: 'global' }).select('-smtpPass -__v').lean(),
+      Category.find({ isActive: true }).select('-__v').sort({ sortOrder: 1, name: 1 }).lean(),
+      Product.aggregate([{ $match: { isActive: true } }, { $group: { _id: '$category', count: { $sum: 1 } } }]),
+      StoreContent.findOne({ key: 'global' }).select('-__v').lean(),
+    ]);
 
-      const countMap = new Map(countAgg.map((c) => [c._id?.toString(), Number(c.count || 0)]));
-      const categories: LiveCategory[] = categoryDocs.map((c) => ({
-        _id: c._id.toString(),
-        name: c.name,
-        slug: c.slug,
-        description: c.description,
-        image: c.image,
-        productCount: countMap.get(c._id.toString()) || 0,
-      }));
+    const countMap = new Map(countAgg.map((c) => [c._id?.toString(), Number(c.count || 0)]));
+    const categories: LiveCategory[] = categoryDocs.map((c) => ({
+      _id: c._id.toString(),
+      name: c.name,
+      slug: c.slug,
+      description: c.description,
+      image: c.image,
+      productCount: countMap.get(c._id.toString()) || 0,
+    }));
 
-      const settings: PublicStoreSettings = {
-        storeName: settingsDoc?.storeName || '',
-        supportEmail: settingsDoc?.supportEmail || '',
-        supportPhone: settingsDoc?.supportPhone || '',
-        address: settingsDoc?.address || '',
-        freeShippingThreshold: settingsDoc?.freeShippingThreshold ?? 75,
-        standardShippingCost: settingsDoc?.standardShippingCost ?? 5,
-        expressShippingCost: settingsDoc?.expressShippingCost ?? 15,
-        returnWindowDays: settingsDoc?.returnWindowDays ?? 30,
-        stripeEnabled: settingsDoc?.stripeEnabled ?? true,
-        stripePublishableKey:
-          settingsDoc?.stripePublishableKey || process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || '',
-        codEnabled: settingsDoc?.codEnabled ?? true,
-        aiEnabled: settingsDoc?.aiEnabled ?? true,
-        aiBotName: settingsDoc?.aiBotName || '',
-      };
+    const settings: PublicStoreSettings = {
+      storeName: settingsDoc?.storeName || '',
+      supportEmail: settingsDoc?.supportEmail || '',
+      supportPhone: settingsDoc?.supportPhone || '',
+      address: settingsDoc?.address || '',
+      freeShippingThreshold: settingsDoc?.freeShippingThreshold ?? 75,
+      standardShippingCost: settingsDoc?.standardShippingCost ?? 5,
+      expressShippingCost: settingsDoc?.expressShippingCost ?? 15,
+      returnWindowDays: settingsDoc?.returnWindowDays ?? 30,
+      stripeEnabled: settingsDoc?.stripeEnabled ?? true,
+      stripePublishableKey:
+        settingsDoc?.stripePublishableKey || process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || '',
+      codEnabled: settingsDoc?.codEnabled ?? true,
+      aiEnabled: settingsDoc?.aiEnabled ?? true,
+      aiBotName: settingsDoc?.aiBotName || '',
+    };
 
-      return {
-        settings,
-        categories,
-        storefront: contentDoc ? serializePlain(contentDoc as unknown as StorefrontContentData) : null,
-      };
-    }),
+    return {
+      settings,
+      categories,
+      storefront: contentDoc ? serializePlain(contentDoc as unknown as StorefrontContentData) : null,
+    };
+  },
   ['server-store-bootstrap'],
   { revalidate: 60, tags: ['storefront'] }
 );
 
 export const getServerHomeTrending = unstable_cache(
-  async (): Promise<Record<string, StoreProductCardData[]>> =>
-    runWithServerDiagnostics('getServerHomeTrending', async () => {
-      await connectDB();
-      await ensureSeeded();
+  async (): Promise<Record<string, StoreProductCardData[]>> => {
+    await connectDB();
+    await ensureSeeded();
 
-      const cats = await Category.find({
-        slug: { $in: ['ready-to-wear', 'unstitched', 'west'] },
-        isActive: true,
-      })
-        .select('_id slug')
-        .lean();
-      const bySlug = new Map(cats.map((c) => [c.slug, c._id]));
+    const cats = await Category.find({
+      slug: { $in: ['ready-to-wear', 'unstitched', 'west'] },
+      isActive: true,
+    })
+      .select('_id slug')
+      .lean();
+    const bySlug = new Map(cats.map((c) => [c.slug, c._id]));
 
-      const queryFor = async (catSlug: string) => {
-        const catId = bySlug.get(catSlug);
-        if (!catId) return [] as StoreProductCardData[];
-        const rows = await Product.find({ isActive: true, category: catId })
-          .select(CARD_FIELDS)
-          .populate('category', 'name slug')
-          .sort({ createdAt: -1 })
-          .limit(8)
-          .lean();
-        return serializePlain(rows as unknown as StoreProductCardData[]);
-      };
-
-      const comboRowsPromise = Product.find({ isActive: true, tags: { $in: ['combo'] } })
+    const queryFor = async (catSlug: string) => {
+      const catId = bySlug.get(catSlug);
+      if (!catId) return [] as StoreProductCardData[];
+      const rows = await Product.find({ isActive: true, category: catId })
         .select(CARD_FIELDS)
         .populate('category', 'name slug')
         .sort({ createdAt: -1 })
         .limit(8)
         .lean();
+      return serializePlain(rows as unknown as StoreProductCardData[]);
+    };
 
-      const [rtw, unstitched, west, combo] = await Promise.all([
-        queryFor('ready-to-wear'),
-        queryFor('unstitched'),
-        queryFor('west'),
-        comboRowsPromise.then((r) => serializePlain(r as unknown as StoreProductCardData[])),
-      ]);
+    const comboRowsPromise = Product.find({ isActive: true, tags: { $in: ['combo'] } })
+      .select(CARD_FIELDS)
+      .populate('category', 'name slug')
+      .sort({ createdAt: -1 })
+      .limit(8)
+      .lean();
 
-      return {
-        'ready-to-wear': rtw,
-        unstitched,
-        west,
-        'combo-picks': combo,
-      };
-    }),
+    const [rtw, unstitched, west, combo] = await Promise.all([
+      queryFor('ready-to-wear'),
+      queryFor('unstitched'),
+      queryFor('west'),
+      comboRowsPromise.then((r) => serializePlain(r as unknown as StoreProductCardData[])),
+    ]);
+
+    return {
+      'ready-to-wear': rtw,
+      unstitched,
+      west,
+      'combo-picks': combo,
+    };
+  },
   ['server-home-trending'],
   { revalidate: 60, tags: ['storefront'] }
 );
@@ -146,9 +133,8 @@ export async function getServerProductsList(params: {
   page?: number;
   limit?: number;
 }) {
-  return runWithServerDiagnostics('getServerProductsList', async () => {
-    await connectDB();
-    await ensureSeeded();
+  await connectDB();
+  await ensureSeeded();
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const filter: Record<string, any> = { isActive: true };
@@ -208,13 +194,11 @@ export async function getServerProductsList(params: {
     total,
     pages: Math.max(1, Math.ceil(total / limit)),
   };
-  });
 }
 
 export async function getServerProductDetail(idOrSlug: string) {
-  return runWithServerDiagnostics('getServerProductDetail', async () => {
-    await connectDB();
-    await ensureSeeded();
+  await connectDB();
+  await ensureSeeded();
 
   const isObjectId = /^[0-9a-fA-F]{24}$/.test(idOrSlug);
   const product = await Product.findOne(isObjectId ? { _id: idOrSlug } : { slug: idOrSlug })
@@ -245,5 +229,4 @@ export async function getServerProductDetail(idOrSlug: string) {
     product: serializePlain(product),
     related: serializePlain(related as unknown as StoreProductCardData[]),
   };
-  });
 }
