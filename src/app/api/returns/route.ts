@@ -8,7 +8,7 @@ import { auth } from '@/lib/auth';
 import { getAdminFromRequest } from '@/lib/adminAuth';
 import { sendReturnEmail } from '@/lib/email';
 import { ensureSeeded } from '@/lib/seed';
-import { refundOrderPayment } from '@/lib/orderLifecycle';
+import { refundOrderPayment, verifyOrderAccess } from '@/lib/orderLifecycle';
 
 export async function GET(request: NextRequest) {
   try {
@@ -44,7 +44,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     await connectDB();
-    const session = await auth();
+    const [admin, session] = await Promise.all([getAdminFromRequest(request), auth()]);
     const body = await request.json();
     const { orderNumber, items, reason, description, customerEmail } = body;
 
@@ -52,9 +52,31 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Order number and reason are required' }, { status: 400 });
     }
 
-    const order = await Order.findOne({ orderNumber: new RegExp(`^${orderNumber.trim()}$`, 'i') });
+    const order = await Order.findOne({
+      orderNumber: new RegExp(`^${String(orderNumber).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+    });
     if (!order) {
       return NextResponse.json({ success: false, error: `Order ${orderNumber} not found` }, { status: 404 });
+    }
+
+    const access = verifyOrderAccess({
+      order,
+      isAdmin: Boolean(admin),
+      sessionUserId: session?.user?.id,
+      sessionUserEmail: session?.user?.email,
+      providedEmail: typeof customerEmail === 'string' ? customerEmail : undefined,
+    });
+    if (!access.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            access.reason === 'unauthenticated'
+              ? 'Please sign in or provide your checkout email address to submit a return.'
+              : 'You are not authorized to submit a return for this order.',
+        },
+        { status: access.reason === 'unauthenticated' ? 401 : 403 }
+      );
     }
 
     if (order.status !== 'delivered') {

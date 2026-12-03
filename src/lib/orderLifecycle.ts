@@ -4,6 +4,51 @@ import Return from '@/lib/models/Return';
 import { refundStripePaymentIntent } from '@/lib/stripe';
 import { sendOrderConfirmationEmail, sendOrderTrackingEmail, sendPaymentFailedEmail } from '@/lib/email';
 
+export function verifyOrderAccess(params: {
+  order: {
+    user?: unknown;
+    guestEmail?: string | null;
+    shippingAddress?: { email?: string | null } | null;
+  };
+  isAdmin?: boolean;
+  sessionUserId?: string;
+  sessionUserEmail?: string | null;
+  providedEmail?: string | null;
+}): { allowed: boolean; reason?: 'unauthenticated' | 'forbidden' } {
+  const { order, isAdmin, sessionUserId, sessionUserEmail, providedEmail } = params;
+  if (isAdmin) return { allowed: true };
+
+  const orderUserId =
+    order.user && typeof order.user === 'object' && '_id' in order.user
+      ? String((order.user as { _id: unknown })._id)
+      : order.user
+        ? String(order.user)
+        : undefined;
+  const guestEmail = order.guestEmail?.trim().toLowerCase();
+  const shipEmail = order.shippingAddress?.email?.trim().toLowerCase();
+  const normSessionEmail = sessionUserEmail?.trim().toLowerCase();
+  const normProvidedEmail = providedEmail?.trim().toLowerCase();
+
+  if (sessionUserId) {
+    if (orderUserId && orderUserId === sessionUserId) return { allowed: true };
+    if (normSessionEmail && (guestEmail === normSessionEmail || shipEmail === normSessionEmail)) {
+      return { allowed: true };
+    }
+    if (normProvidedEmail && (guestEmail === normProvidedEmail || shipEmail === normProvidedEmail)) {
+      return { allowed: true };
+    }
+    return { allowed: false, reason: 'forbidden' };
+  }
+
+  if (!normProvidedEmail) {
+    return { allowed: false, reason: 'unauthenticated' };
+  }
+  if (guestEmail === normProvidedEmail || shipEmail === normProvidedEmail) {
+    return { allowed: true };
+  }
+  return { allowed: false, reason: 'forbidden' };
+}
+
 function extractCustomerTarget(order: IOrder): { email?: string; name: string } {
   const userObj =
     order.user && typeof order.user === 'object' && 'email' in order.user

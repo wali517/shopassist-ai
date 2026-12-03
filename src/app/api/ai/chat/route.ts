@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import connectDB from '@/lib/mongodb';
 import AISession from '@/lib/models/AISession';
 import User from '@/lib/models/User';
@@ -7,6 +8,13 @@ import { auth } from '@/lib/auth';
 import { getAdminFromRequest } from '@/lib/adminAuth';
 import { processAIChat } from '@/lib/ai';
 import { ensureSeeded } from '@/lib/seed';
+
+const ChatPostSchema = z.object({
+  message: z.string().trim().min(1, 'Message is required').max(2000, 'Message is too long'),
+  sessionId: z.string().trim().max(120).optional(),
+  orderNumberContext: z.string().trim().max(40).optional(),
+  currentProductSlug: z.string().trim().max(120).optional(),
+});
 
 function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -168,38 +176,42 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const [, session, body] = await Promise.all([connectDB(), auth(), request.json()]);
-    const {
-      message,
-      sessionId: incomingSessionId,
-      orderNumberContext,
-      userEmail: clientEmail,
-      userName: clientName,
-      tabAuthenticated,
-      currentProductSlug,
-    } = body;
-
-    if (!message || typeof message !== 'string') {
-      return NextResponse.json({ success: false, error: 'Message is required' }, { status: 400 });
+    const [, session, rawBody] = await Promise.all([connectDB(), auth(), request.json()]);
+    const parsed = ChatPostSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { success: false, error: parsed.error.issues[0]?.message || 'Invalid chat request' },
+        { status: 400 }
+      );
     }
 
-    const allowSessionUser = tabAuthenticated !== false;
-    const effectiveUserId = allowSessionUser ? session?.user?.id : undefined;
-    const effectiveSessionEmail = allowSessionUser ? session?.user?.email : undefined;
-    const effectiveSessionName = allowSessionUser ? session?.user?.name : undefined;
+    const { message, sessionId: incomingSessionId, orderNumberContext, currentProductSlug } = parsed.data;
+
+    // Server session is the sole source of truth for authenticated customer identity
+    const effectiveUserId = session?.user?.id;
+    const effectiveSessionEmail = session?.user?.email || undefined;
+    const effectiveSessionName = session?.user?.name || undefined;
 
     const sessionId = incomingSessionId || `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
     let aiSession = await AISession.findOne({ sessionId });
+    if (aiSession && aiSession.user && (!effectiveUserId || String(aiSession.user) !== effectiveUserId)) {
+      return NextResponse.json({ success: false, error: 'Forbidden session access' }, { status: 403 });
+    }
     if (!aiSession) {
       aiSession = await AISession.create({
         sessionId,
         user: effectiveUserId || undefined,
-        guestEmail: effectiveSessionEmail || clientEmail || undefined,
+        guestEmail: effectiveSessionEmail || undefined,
         messages: [],
         orderNumberContext,
       });
+    } else if (effectiveUserId && !aiSession.user) {
+      aiSession.user = effectiveUserId as unknown as typeof aiSession.user;
     }
+
+    const emailInMessage = message.match(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i)?.[0]?.toLowerCase();
+    const verifiedSessionEmail = effectiveSessionEmail || aiSession.guestEmail;
 
     const history = aiSession.messages.slice(-8).map((m) => ({
       role: m.role,
@@ -212,13 +224,22 @@ export async function POST(request: NextRequest) {
       message,
       sessionId,
       userId: effectiveUserId,
-      userEmail: effectiveSessionEmail || (allowSessionUser ? aiSession.guestEmail : undefined) || clientEmail,
-      userName: effectiveSessionName || clientName,
+      userEmail: verifiedSessionEmail,
+      providedVerificationEmail: emailInMessage,
+      userName: effectiveSessionName,
       orderNumberContext: orderNumberContext || aiSession.orderNumberContext,
-      currentProductSlug: typeof currentProductSlug === 'string' ? currentProductSlug : undefined,
+      currentProductSlug,
       pendingOrder: aiSession.pendingOrder || null,
       history,
     });
+
+    if (
+      !effectiveSessionEmail &&
+      emailInMessage &&
+      (result.orderData || result.returnData || (result.actionsTaken || []).some((a) => a.startsWith('verified_guest_email:')))
+    ) {
+      aiSession.guestEmail = emailInMessage;
+    }
 
     if (result.pendingOrder) {
       aiSession.pendingOrder = result.pendingOrder;
@@ -258,6 +279,10 @@ export async function POST(request: NextRequest) {
       aiSession.orderNumberContext = result.orderData.orderNumber;
     } else if (result.returnData?.orderNumber) {
       aiSession.orderNumberContext = result.returnData.orderNumber;
+    } else if (result.orderNumberContext === null) {
+      aiSession.orderNumberContext = undefined;
+    } else if (result.orderNumberContext) {
+      aiSession.orderNumberContext = result.orderNumberContext;
     } else if (actionOrderMatch) {
       aiSession.orderNumberContext = actionOrderMatch.toUpperCase();
     } else if (msgOrderMatch) {
@@ -274,6 +299,7 @@ export async function POST(request: NextRequest) {
 
     const clientResult = { ...result };
     delete clientResult.pendingOrder;
+    delete clientResult.orderNumberContext;
 
     return NextResponse.json({
       success: true,

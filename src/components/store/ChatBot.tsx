@@ -20,13 +20,13 @@ import SafeImage from '@/components/ui/SafeImage';
 import FormattedMessage from '@/components/ui/FormattedMessage';
 import { useStoreData } from '@/components/providers/Providers';
 import { notifyStoreSync } from '@/lib/sync';
-import { getTabSession } from '@/lib/tabAuth';
 import type { AIOrderSummary, AIProductCard, AIReturnSummary, AISource } from '@/lib/ai';
 
 interface ChatItem {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  failedText?: string;
   sources?: AISource[];
   orderData?: AIOrderSummary;
   returnData?: AIReturnSummary;
@@ -83,44 +83,61 @@ export default function ChatBot() {
   }, [storefront, defaultGreeting, quickActions, messages.length]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inFlightRef = useRef(false);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, loading, isOpen]);
 
-  const sendMessage = async (textToSend?: string) => {
+  const sendMessage = async (textToSend?: string, options?: { skipUserEcho?: boolean; replaceMsgId?: string }) => {
     const text = (textToSend ?? input).trim();
-    if (!text || loading) return;
+    if (!text || loading || inFlightRef.current) return;
+    inFlightRef.current = true;
 
     const activeSessionId = sessionId === 'chat_initial' ? createClientId('chat') : sessionId;
     if (sessionId === 'chat_initial') setSessionId(activeSessionId);
 
-    const userMsg: ChatItem = {
-      id: createClientId('u'),
-      role: 'user',
-      content: text,
-      timestamp: currentClockLabel(),
-    };
-
-    setMessages((prev) => [...prev, userMsg]);
-    if (!textToSend) setInput('');
+    if (!options?.skipUserEcho) {
+      const userMsg: ChatItem = {
+        id: createClientId('u'),
+        role: 'user',
+        content: text,
+        timestamp: currentClockLabel(),
+      };
+      setMessages((prev) => [...prev, userMsg]);
+      if (!textToSend) setInput('');
+    } else if (options?.replaceMsgId) {
+      setMessages((prev) => prev.filter((item) => item.id !== options.replaceMsgId));
+    }
     setLoading(true);
 
     try {
-      const tabUser = getTabSession();
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text,
           sessionId: activeSessionId,
-          tabAuthenticated: Boolean(tabUser),
-          userEmail: tabUser?.email,
-          userName: tabUser?.name,
           currentProductSlug,
         }),
       });
       const json = await res.json();
+      if (!res.ok || !json.success) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: createClientId('err'),
+            role: 'assistant',
+            content: typeof json.error === 'string' && res.status < 500
+              ? json.error
+              : 'Unable to process that request right now. Please try again.',
+            failedText: text,
+            timestamp: currentClockLabel(),
+          },
+        ]);
+        return;
+      }
+
       if (json.sessionId) setSessionId(json.sessionId);
       if (json.ticketNumber) notifyStoreSync('tickets');
       if (json.returnData) notifyStoreSync('returns');
@@ -152,10 +169,12 @@ export default function ChatBot() {
           id: createClientId('err'),
           role: 'assistant',
           content: 'Connection issue reaching ShopAssist AI. Please try again.',
+          failedText: text,
           timestamp: currentClockLabel(),
         },
       ]);
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -288,6 +307,16 @@ export default function ChatBot() {
                 >
                   {m.content.trim() && (
                     <FormattedMessage content={m.content} darkBg={m.role === 'user'} />
+                  )}
+
+                  {m.failedText && (
+                    <button
+                      type="button"
+                      onClick={() => void sendMessage(m.failedText, { skipUserEcho: true, replaceMsgId: m.id })}
+                      className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-black text-white hover:opacity-85 transition"
+                    >
+                      <RotateCcw size={11} /> Retry
+                    </button>
                   )}
 
                   {/* Order Card */}
@@ -435,22 +464,52 @@ export default function ChatBot() {
                     </div>
                   )}
 
-                  {/* Policy Source References */}
+                  {/* Source References */}
                   {m.sources && m.sources.length > 0 && (
                     <div className="mt-2.5 pt-2 border-t border-gray-200 flex flex-wrap gap-1.5">
                       <span className="text-[10px] font-semibold uppercase text-gray-500 flex items-center gap-1">
                         <Sparkles size={10} /> Sources:
                       </span>
-                      {m.sources.map((src, i) => (
-                        <Link
-                          key={i}
-                          href={src.url || '/faq'}
-                          onClick={() => setIsOpen(false)}
-                          className="text-[10px] bg-white border border-gray-300 px-2 py-0.5 rounded-full text-[#222222] hover:border-black"
-                        >
-                          {src.title}
-                        </Link>
-                      ))}
+                      {m.sources.map((src, i) => {
+                        const rawUrl = src.url?.trim();
+                        const safeUrl = rawUrl
+                          ? rawUrl.replace(/^https?:\/\/localhost(?::\d+)?/i, '') || undefined
+                          : undefined;
+                        if (!safeUrl) {
+                          return (
+                            <span
+                              key={i}
+                              className="text-[10px] bg-white border border-gray-300 px-2 py-0.5 rounded-full text-[#222222]"
+                            >
+                              {src.title}
+                            </span>
+                          );
+                        }
+                        if (/^https?:\/\//i.test(safeUrl)) {
+                          return (
+                            <a
+                              key={i}
+                              href={safeUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[10px] bg-white border border-gray-300 px-2 py-0.5 rounded-full text-[#222222] hover:border-black inline-flex items-center gap-1"
+                            >
+                              {src.title}
+                              <ExternalLink size={9} />
+                            </a>
+                          );
+                        }
+                        return (
+                          <Link
+                            key={i}
+                            href={safeUrl}
+                            onClick={() => setIsOpen(false)}
+                            className="text-[10px] bg-white border border-gray-300 px-2 py-0.5 rounded-full text-[#222222] hover:border-black"
+                          >
+                            {src.title}
+                          </Link>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
