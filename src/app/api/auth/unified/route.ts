@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import User from '@/lib/models/User';
 import { signAdminToken } from '@/lib/adminAuth';
+import { shouldUseSecureCookies } from '@/lib/auth';
 import { ensureSeeded } from '@/lib/seed';
 
 export async function POST(request: NextRequest) {
@@ -54,7 +55,7 @@ export async function POST(request: NextRequest) {
         httpOnly: true,
         sameSite: 'lax',
         path: '/',
-        secure: process.env.NODE_ENV === 'production',
+        secure: shouldUseSecureCookies(),
       });
     } else {
       response.cookies.delete('admin_token');

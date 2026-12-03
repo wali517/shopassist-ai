@@ -16,6 +16,34 @@ declare module 'next-auth' {
   }
 }
 
+export function shouldUseSecureCookies(): boolean {
+  if (process.env.VERCEL === '1' || process.env.VERCEL_ENV === 'production') {
+    return true;
+  }
+  const url = (
+    process.env.AUTH_URL ||
+    process.env.NEXTAUTH_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
+  if (url.startsWith('https://')) return true;
+  if (url.startsWith('http://')) return false;
+  return process.env.NODE_ENV === 'production';
+}
+
+const resolvedAuthSecret =
+  process.env.AUTH_SECRET?.trim() ||
+  process.env.NEXTAUTH_SECRET?.trim() ||
+  (process.env.NODE_ENV !== 'production' ? 'dev-only-nextauth-secret' : undefined);
+
+if (!resolvedAuthSecret && process.env.NODE_ENV === 'production') {
+  console.error(
+    '[Auth.js] Missing AUTH_SECRET or NEXTAUTH_SECRET environment variable in production. Configure one of these in your hosting platform.'
+  );
+}
+
 export const { handlers, auth, signIn, signOut } = NextAuth({
   trustHost: true,
   providers: [
@@ -73,12 +101,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         httpOnly: true,
         sameSite: 'lax',
         path: '/',
-        secure: process.env.NODE_ENV === 'production',
+        secure: shouldUseSecureCookies(),
       },
     },
   },
-  secret:
-    process.env.AUTH_SECRET?.trim() ||
-    process.env.NEXTAUTH_SECRET?.trim() ||
-    (process.env.NODE_ENV !== 'production' ? 'dev-only-nextauth-secret' : undefined),
+  secret: resolvedAuthSecret,
 });
