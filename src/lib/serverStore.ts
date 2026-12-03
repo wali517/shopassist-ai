@@ -9,6 +9,7 @@ import type { PublicStoreSettings, LiveCategory, StorefrontContentData } from '@
 import type { StoreProductCardData } from '@/components/store/ProductCard';
 
 function serializePlain<T>(doc: T): T {
+  if (doc === undefined || doc === null) return doc;
   return JSON.parse(JSON.stringify(doc)) as T;
 }
 

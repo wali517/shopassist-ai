@@ -1238,8 +1238,16 @@ export async function ensureSeeded(): Promise<{ seeded: boolean }> {
         seedDone = true;
         return res;
       })
-      .catch((err) => {
+      .catch(async (err) => {
         seedPromise = null;
+        const code = (err as { code?: number })?.code;
+        if (code === 11000) {
+          const alreadySeeded = Boolean(await Product.exists({ sku: 'PRS26SCH6135_999' }));
+          if (alreadySeeded) {
+            seedDone = true;
+            return { seeded: false };
+          }
+        }
         throw err;
       });
   }

@@ -25,8 +25,18 @@ export const viewport: Viewport = {
   maximumScale: 1,
 };
 
+function getMetadataBase(): URL {
+  const raw = (process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || '').trim();
+  if (!raw) return new URL('https://shopassistai.com');
+  try {
+    return new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch {
+    return new URL('https://shopassistai.com');
+  }
+}
+
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://shopassistai.com'),
+  metadataBase: getMetadataBase(),
   title: {
     default: "Unstitched & Pret Women's Clothing – ShopAssist AI",
     template: '%s | ShopAssist AI',
