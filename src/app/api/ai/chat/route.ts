@@ -168,11 +168,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    await connectDB();
-    await ensureSeeded();
-
-    const session = await auth();
-    const body = await request.json();
+    const [, session, body] = await Promise.all([connectDB(), auth(), request.json()]);
     const {
       message,
       sessionId: incomingSessionId,
@@ -220,8 +216,17 @@ export async function POST(request: NextRequest) {
       userName: effectiveSessionName || clientName,
       orderNumberContext: orderNumberContext || aiSession.orderNumberContext,
       currentProductSlug: typeof currentProductSlug === 'string' ? currentProductSlug : undefined,
+      pendingOrder: aiSession.pendingOrder || null,
       history,
     });
+
+    if (result.pendingOrder) {
+      aiSession.pendingOrder = result.pendingOrder;
+      aiSession.markModified('pendingOrder');
+    } else if (aiSession.pendingOrder) {
+      aiSession.pendingOrder = undefined;
+      aiSession.markModified('pendingOrder');
+    }
 
     aiSession.messages.push({
       role: 'user',
@@ -267,10 +272,13 @@ export async function POST(request: NextRequest) {
 
     await aiSession.save();
 
+    const clientResult = { ...result };
+    delete clientResult.pendingOrder;
+
     return NextResponse.json({
       success: true,
       sessionId,
-      ...result,
+      ...clientResult,
     });
   } catch (error) {
     console.error('POST /api/ai/chat error:', error);

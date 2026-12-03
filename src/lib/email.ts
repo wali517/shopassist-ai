@@ -491,21 +491,20 @@ export async function sendPasswordResetEmail(params: {
   email: string;
   name: string;
   resetUrl: string;
+  role: string;
 }) {
+  const roleLabel = params.role === 'admin' ? 'Admin' : 'Customer';
   return sendStoreEmail({
     to: params.email,
     subject: 'Reset Your Password | ShopAssist AI',
     type: 'security_alert',
     title: 'Password Reset Request',
-    subtitle: `Hi ${params.name}, we received a request to reset your password.`,
+    subtitle: `Hi ${params.name}, we received a request to reset your ${roleLabel} account password.`,
     bodyHtml: `
-      <p>Click the button below to choose a new password for your ShopAssist AI account. This link expires in <strong>30 minutes</strong>.</p>
-      <div class="box">
-        <p style="margin:0 0 8px;">If the button doesn't work, copy and paste this link into your browser:</p>
-        <p style="margin:0;word-break:break-all;font-size:12px;color:#333;">${escapeHtml(params.resetUrl)}</p>
-      </div>
+      <p>Click the button below to choose a new password for your <strong>ShopAssist AI</strong> account. This link is valid for <strong>1 hour</strong>.</p>
       <a class="btn" href="${escapeHtml(params.resetUrl)}">Reset Password</a>
-      <p style="font-size:12px;color:#666;margin-top:16px;">If you did not request a password reset, you can safely ignore this email.</p>
+      <p style="font-size:12px;color:#666;margin-top:16px;">If you did not request a password reset, you can safely ignore this email — your password will remain unchanged.</p>
+      <p style="font-size:11px;color:#888;word-break:break-all;">Direct link: ${escapeHtml(params.resetUrl)}</p>
     `,
   });
 }

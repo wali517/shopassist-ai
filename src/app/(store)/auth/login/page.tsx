@@ -95,17 +95,9 @@ export default function LoginPage() {
             />
 
             <div className="w-full">
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444]">
-                  Password
-                </label>
-                <Link
-                  href="/auth/forgot-password"
-                  className="text-[11px] font-semibold text-[#555555] hover:text-black underline underline-offset-4"
-                >
-                  Forgot Password?
-                </Link>
-              </div>
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1.5">
+                Password
+              </label>
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
@@ -124,6 +116,15 @@ export default function LoginPage() {
                   {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
               </div>
+            </div>
+
+            <div className="flex justify-end">
+              <Link
+                href="/auth/forgot-password"
+                className="text-xs text-[#555555] hover:text-black underline underline-offset-4"
+              >
+                Forgot Password?
+              </Link>
             </div>
 
             <button type="submit" disabled={loading} className="sapphire-btn-primary w-full h-11 gap-2">

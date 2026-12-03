@@ -1,61 +1,64 @@
-import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
+import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import User from '@/lib/models/User';
 import { sendPasswordResetEmail } from '@/lib/email';
 
-function resolveOrigin(request: NextRequest): string {
-  const proto = request.headers.get('x-forwarded-proto') || 'http';
-  const host = request.headers.get('x-forwarded-host') || request.headers.get('host');
-  if (host) return `${proto}://${host}`;
-  return process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
-}
-
 export async function POST(request: NextRequest) {
   try {
-    await connectDB();
     const { email } = await request.json();
-    const cleanEmail = String(email || '').trim().toLowerCase();
+    const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
 
-    if (!cleanEmail || !/^\S+@\S+\.\S+$/.test(cleanEmail)) {
+    if (!normalizedEmail || !/^\S+@\S+\.\S+$/.test(normalizedEmail)) {
       return NextResponse.json(
         { success: false, error: 'Please enter a valid email address.' },
         { status: 400 }
       );
     }
 
-    const user = await User.findOne({ email: cleanEmail });
-    if (user && user.isActive !== false) {
-      const rawToken = crypto.randomBytes(32).toString('hex');
-      const hashedToken = crypto.createHash('sha256').update(rawToken).digest('hex');
+    await connectDB();
+    const user = await User.findOne({ email: normalizedEmail });
 
-      user.resetPasswordToken = hashedToken;
-      user.resetPasswordExpires = new Date(Date.now() + 30 * 60 * 1000);
-      await user.save();
-
-      const origin = resolveOrigin(request);
-      const resetUrl = `${origin}/auth/reset-password?token=${rawToken}`;
-
-      const emailRes = await sendPasswordResetEmail({
-        email: user.email,
-        name: user.name || 'User',
-        resetUrl,
+    if (!user || user.isActive === false) {
+      return NextResponse.json({
+        success: true,
+        message: 'If an account exists with that email, a password reset link has been sent to your inbox.',
       });
+    }
 
-      if (emailRes?.status === 'failed') {
-        return NextResponse.json(
-          {
-            success: false,
-            error: 'Unable to send reset email right now. Please check email settings or try again.',
-          },
-          { status: 500 }
-        );
-      }
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const hashedToken = crypto.createHash('sha256').update(rawToken).digest('hex');
+
+    user.resetPasswordToken = hashedToken;
+    user.resetPasswordExpires = new Date(Date.now() + 60 * 60 * 1000);
+    await user.save();
+
+    const origin =
+      request.headers.get('origin') ||
+      process.env.NEXT_PUBLIC_APP_URL ||
+      request.nextUrl.origin;
+    const resetUrl = `${origin.replace(/\/$/, '')}/auth/reset-password?token=${rawToken}`;
+
+    const emailStatus = await sendPasswordResetEmail({
+      email: user.email,
+      name: user.name,
+      resetUrl,
+      role: user.role,
+    });
+
+    if (emailStatus.status === 'failed') {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Could not deliver reset email right now. Please try again in a moment.',
+        },
+        { status: 500 }
+      );
     }
 
     return NextResponse.json({
       success: true,
-      message: 'If an account exists for that email, a password reset link has been sent to your mailbox.',
+      message: 'A password reset link has been sent to your email inbox.',
     });
   } catch (error) {
     console.error('POST /api/auth/forgot-password error:', error);

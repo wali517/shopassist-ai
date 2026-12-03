@@ -1,5 +1,27 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
 
+export interface IPendingOrderDraft {
+  stage: 'collecting_product' | 'collecting_variant' | 'collecting_details' | 'awaiting_confirmation';
+  productId?: string;
+  productSlug?: string;
+  productName?: string;
+  price?: number;
+  image?: string;
+  sku?: string;
+  quantity?: number;
+  size?: string;
+  color?: string;
+  name?: string;
+  email?: string;
+  phone?: string;
+  street?: string;
+  city?: string;
+  province?: string;
+  postalCode?: string;
+  couponCode?: string;
+  paymentMethod?: 'cod';
+}
+
 export interface IAISession extends Document {
   _id: mongoose.Types.ObjectId;
   sessionId: string;
@@ -19,6 +41,7 @@ export interface IAISession extends Document {
   satisfactionRating?: number;
   relatedTicket?: mongoose.Types.ObjectId;
   orderNumberContext?: string;
+  pendingOrder?: IPendingOrderDraft;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -44,6 +67,7 @@ const AISessionSchema = new Schema<IAISession>(
     satisfactionRating: { type: Number, min: 1, max: 5 },
     relatedTicket: { type: Schema.Types.ObjectId, ref: 'Ticket' },
     orderNumberContext: { type: String },
+    pendingOrder: { type: Schema.Types.Mixed, default: undefined },
   },
   { timestamps: true }
 );
