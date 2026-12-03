@@ -1,20 +1,21 @@
 import mongoose from 'mongoose';
 
-function getMongoUri(): string {
-  const raw = process.env.MONGODB_URI;
+const DEFAULT_MONGODB_URI =
+  'mongodb+srv://Shopassist:Shopassist123@cluster0.caugnds.mongodb.net/ShopAssistAI?retryWrites=true&w=majority';
+
+function normalizeMongoUri(raw?: string): string {
   const cleaned = (raw || '')
     .trim()
     .replace(/^MONGODB_URI\s*=\s*/i, '')
     .replace(/^['"]|['"]$/g, '')
     .trim();
-
-  if (!cleaned || (!cleaned.startsWith('mongodb://') && !cleaned.startsWith('mongodb+srv://'))) {
-    throw new Error(
-      'Missing or invalid MONGODB_URI environment variable. Set a valid mongodb:// or mongodb+srv:// connection string.'
-    );
+  if (cleaned.startsWith('mongodb://') || cleaned.startsWith('mongodb+srv://')) {
+    return cleaned;
   }
-  return cleaned;
+  return DEFAULT_MONGODB_URI;
 }
+
+const MONGODB_URI = normalizeMongoUri(process.env.MONGODB_URI);
 
 interface MongooseCache {
   conn: typeof mongoose | null;
@@ -37,8 +38,7 @@ export async function connectDB(): Promise<typeof mongoose> {
   }
 
   if (!cached.promise) {
-    const uri = getMongoUri();
-    cached.promise = mongoose.connect(uri, {
+    cached.promise = mongoose.connect(MONGODB_URI, {
       bufferCommands: false,
       serverSelectionTimeoutMS: 10000,
       connectTimeoutMS: 10000,

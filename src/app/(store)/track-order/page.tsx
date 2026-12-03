@@ -33,8 +33,7 @@ const STEPS = ['pending', 'confirmed', 'processing', 'shipped', 'delivered'];
 
 function TrackOrderContent() {
   const searchParams = useSearchParams();
-  const [orderInput, setOrderInput] = useState(searchParams.get('order') || '');
-  const [emailInput, setEmailInput] = useState(searchParams.get('email') || '');
+  const [orderInput, setOrderInput] = useState(searchParams.get('order') || 'SA-2026-1001');
   const [order, setOrder] = useState<TrackedOrder | null>(null);
   const [loading, setLoading] = useState(false);
   const [editingAddress, setEditingAddress] = useState(false);
@@ -43,17 +42,11 @@ function TrackOrderContent() {
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
-  const buildTrackQuery = (num: string, emailVal?: string) => {
-    const qs = new URLSearchParams({ order: num.trim() });
-    if (emailVal?.trim()) qs.set('email', emailVal.trim());
-    return `/api/orders/track?${qs.toString()}`;
-  };
-
-  const lookup = async (num: string, emailVal = emailInput) => {
+  const lookup = async (num: string) => {
     if (!num.trim()) return;
     setLoading(true);
     try {
-      const res = await fetch(buildTrackQuery(num, emailVal));
+      const res = await fetch(`/api/orders/track?order=${encodeURIComponent(num.trim())}`);
       const json = await res.json();
       if (json.success) {
         setOrder(json.data);
@@ -72,9 +65,8 @@ function TrackOrderContent() {
 
   useEffect(() => {
     const initial = searchParams.get('order');
-    const initialEmail = searchParams.get('email') || '';
     if (initial) {
-      fetch(buildTrackQuery(initial, initialEmail), { cache: 'no-store' })
+      fetch(`/api/orders/track?order=${encodeURIComponent(initial.trim())}`, { cache: 'no-store' })
         .then((r) => r.json())
         .then((json) => {
           if (json.success) {
@@ -92,7 +84,7 @@ function TrackOrderContent() {
     if (!activeTrackedNumber) return;
     return subscribeStoreSync((topic) => {
       if (topic === 'all' || topic === 'orders' || topic === 'returns') {
-        fetch(buildTrackQuery(activeTrackedNumber, emailInput), { cache: 'no-store' })
+        fetch(`/api/orders/track?order=${encodeURIComponent(activeTrackedNumber)}`, { cache: 'no-store' })
           .then((r) => r.json())
           .then((json) => {
             if (json.success) setOrder(json.data);
@@ -100,7 +92,7 @@ function TrackOrderContent() {
           .catch(() => {});
       }
     });
-  }, [activeTrackedNumber, emailInput]);
+  }, [activeTrackedNumber]);
 
   const handleUpdateAddress = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,7 +102,6 @@ function TrackOrderContent() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         orderNumber: order.orderNumber,
-        email: emailInput.trim() || undefined,
         action: 'update_address',
         shippingAddress: { street: newStreet, city: newCity },
       }),
@@ -134,11 +125,7 @@ function TrackOrderContent() {
       const res = await fetch('/api/orders/track', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          orderNumber: order.orderNumber,
-          email: emailInput.trim() || undefined,
-          action: 'cancel',
-        }),
+        body: JSON.stringify({ orderNumber: order.orderNumber, action: 'cancel' }),
       });
       const json = await res.json();
       if (json.success) {
@@ -189,9 +176,9 @@ function TrackOrderContent() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            lookup(orderInput, emailInput);
+            lookup(orderInput);
           }}
-          className="mt-6 max-w-2xl mx-auto flex flex-col sm:flex-row gap-2"
+          className="mt-6 max-w-lg mx-auto flex gap-2"
         >
           <div className="relative flex-1">
             <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
@@ -199,17 +186,10 @@ function TrackOrderContent() {
               type="text"
               value={orderInput}
               onChange={(e) => setOrderInput(e.target.value)}
-              placeholder="Order number (e.g. SA-2026-1001)"
+              placeholder="Enter order number (e.g. SA-2026-...)"
               className="w-full h-11 pl-10 pr-4 border border-gray-300 rounded-[10px] text-sm outline-none focus:border-black"
             />
           </div>
-          <input
-            type="email"
-            value={emailInput}
-            onChange={(e) => setEmailInput(e.target.value)}
-            placeholder="Checkout email (required if signed out)"
-            className="sm:w-64 h-11 px-3.5 border border-gray-300 rounded-[10px] text-sm outline-none focus:border-black"
-          />
           <button type="submit" disabled={loading} className="sapphire-btn-primary h-11">
             {loading ? 'Checking...' : 'Track'}
           </button>

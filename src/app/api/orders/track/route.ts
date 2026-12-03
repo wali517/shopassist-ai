@@ -1,26 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { z } from 'zod';
 import connectDB from '@/lib/mongodb';
 import Order from '@/lib/models/Order';
-import { auth } from '@/lib/auth';
-import { getAdminFromRequest } from '@/lib/adminAuth';
 import { sendOrderTrackingEmail } from '@/lib/email';
-import { cancelAndRefundOrder, verifyOrderAccess } from '@/lib/orderLifecycle';
-
-const TrackPatchSchema = z.object({
-  orderNumber: z.string().trim().min(3),
-  email: z.string().trim().email().optional().or(z.literal('')),
-  action: z.enum(['update_address', 'cancel']),
-  shippingAddress: z
-    .object({
-      street: z.string().trim().min(3).optional(),
-      city: z.string().trim().min(2).optional(),
-      province: z.string().trim().optional(),
-      postalCode: z.string().trim().optional(),
-    })
-    .optional(),
-  reason: z.string().trim().max(500).optional(),
-});
+import { cancelAndRefundOrder } from '@/lib/orderLifecycle';
 
 export async function GET(request: NextRequest) {
   try {
@@ -33,38 +15,16 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Order number is required' }, { status: 400 });
     }
 
-    const [admin, session, order] = await Promise.all([
-      getAdminFromRequest(request),
-      auth(),
-      Order.findOne({ orderNumber: new RegExp(`^${orderNumber.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') })
-        .populate('items.product', 'name slug images')
-        .lean(),
-    ]);
+    const order = await Order.findOne({ orderNumber: new RegExp(`^${orderNumber}$`, 'i') })
+      .populate('items.product', 'name slug images')
+      .lean();
 
     if (!order) {
       return NextResponse.json({ success: false, error: `Order ${orderNumber} not found` }, { status: 404 });
     }
 
-    const access = verifyOrderAccess({
-      order,
-      isAdmin: Boolean(admin),
-      sessionUserId: session?.user?.id,
-      sessionUserEmail: session?.user?.email,
-      providedEmail: email,
-    });
-
-    if (!access.allowed) {
-      return NextResponse.json(
-        {
-          success: false,
-          requiresVerification: access.reason === 'unauthenticated',
-          error:
-            access.reason === 'unauthenticated'
-              ? 'Please sign in or enter the checkout email address associated with this order.'
-              : 'You are not authorized to view this order.',
-        },
-        { status: access.reason === 'unauthenticated' ? 401 : 403 }
-      );
+    if (email && order.guestEmail && order.guestEmail.toLowerCase() !== email && order.shippingAddress.email?.toLowerCase() !== email) {
+      return NextResponse.json({ success: false, error: 'Order number and email do not match' }, { status: 403 });
     }
 
     return NextResponse.json({ success: true, data: order });
@@ -77,42 +37,12 @@ export async function GET(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   try {
     await connectDB();
-    const rawBody = await request.json();
-    const parsed = TrackPatchSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return NextResponse.json({ success: false, error: 'Invalid order update payload' }, { status: 400 });
-    }
+    const body = await request.json();
+    const { orderNumber, action, shippingAddress, reason } = body;
 
-    const { orderNumber, email, action, shippingAddress, reason } = parsed.data;
-    const [admin, session, order] = await Promise.all([
-      getAdminFromRequest(request),
-      auth(),
-      Order.findOne({ orderNumber: new RegExp(`^${orderNumber.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }),
-    ]);
-
+    const order = await Order.findOne({ orderNumber: new RegExp(`^${orderNumber}$`, 'i') });
     if (!order) {
       return NextResponse.json({ success: false, error: 'Order not found' }, { status: 404 });
-    }
-
-    const access = verifyOrderAccess({
-      order,
-      isAdmin: Boolean(admin),
-      sessionUserId: session?.user?.id,
-      sessionUserEmail: session?.user?.email,
-      providedEmail: email,
-    });
-
-    if (!access.allowed) {
-      return NextResponse.json(
-        {
-          success: false,
-          error:
-            access.reason === 'unauthenticated'
-              ? 'Please sign in or verify your checkout email to modify this order.'
-              : 'You are not authorized to modify this order.',
-        },
-        { status: access.reason === 'unauthenticated' ? 401 : 403 }
-      );
     }
 
     if (action === 'update_address') {

@@ -88,7 +88,8 @@ export function isOrderStatusOrTrackingIntent(
   const lower = message.trim().toLowerCase();
   if (!lower) return false;
 
-  // Exclude policy/direct-order queries unless explicitly asking tracking/status
+  // Exclude policy/how-to/return/cancel/address/direct-order queries unless explicitly asking tracking/status
+  if (/\bhow (?:can|do|to) i track\b/i.test(lower) && !context?.detectedOrderNumber) return false;
   if (/\b(shipping policy|return policy|refund policy|cancel(?:lation)? policy|exchange policy)\b/i.test(lower)) {
     return false;
   }

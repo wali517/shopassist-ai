@@ -20,13 +20,13 @@ import SafeImage from '@/components/ui/SafeImage';
 import FormattedMessage from '@/components/ui/FormattedMessage';
 import { useStoreData } from '@/components/providers/Providers';
 import { notifyStoreSync } from '@/lib/sync';
+import { getTabSession } from '@/lib/tabAuth';
 import type { AIOrderSummary, AIProductCard, AIReturnSummary, AISource } from '@/lib/ai';
 
 interface ChatItem {
   id: string;
   role: 'user' | 'assistant';
   content: string;
-  failedText?: string;
   sources?: AISource[];
   orderData?: AIOrderSummary;
   returnData?: AIReturnSummary;
@@ -83,61 +83,44 @@ export default function ChatBot() {
   }, [storefront, defaultGreeting, quickActions, messages.length]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const inFlightRef = useRef(false);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, loading, isOpen]);
 
-  const sendMessage = async (textToSend?: string, options?: { skipUserEcho?: boolean; replaceMsgId?: string }) => {
+  const sendMessage = async (textToSend?: string) => {
     const text = (textToSend ?? input).trim();
-    if (!text || loading || inFlightRef.current) return;
-    inFlightRef.current = true;
+    if (!text || loading) return;
 
     const activeSessionId = sessionId === 'chat_initial' ? createClientId('chat') : sessionId;
     if (sessionId === 'chat_initial') setSessionId(activeSessionId);
 
-    if (!options?.skipUserEcho) {
-      const userMsg: ChatItem = {
-        id: createClientId('u'),
-        role: 'user',
-        content: text,
-        timestamp: currentClockLabel(),
-      };
-      setMessages((prev) => [...prev, userMsg]);
-      if (!textToSend) setInput('');
-    } else if (options?.replaceMsgId) {
-      setMessages((prev) => prev.filter((item) => item.id !== options.replaceMsgId));
-    }
+    const userMsg: ChatItem = {
+      id: createClientId('u'),
+      role: 'user',
+      content: text,
+      timestamp: currentClockLabel(),
+    };
+
+    setMessages((prev) => [...prev, userMsg]);
+    if (!textToSend) setInput('');
     setLoading(true);
 
     try {
+      const tabUser = getTabSession();
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text,
           sessionId: activeSessionId,
+          tabAuthenticated: Boolean(tabUser),
+          userEmail: tabUser?.email,
+          userName: tabUser?.name,
           currentProductSlug,
         }),
       });
       const json = await res.json();
-      if (!res.ok || !json.success) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: createClientId('err'),
-            role: 'assistant',
-            content: typeof json.error === 'string' && res.status < 500
-              ? json.error
-              : 'Unable to process that request right now. Please try again.',
-            failedText: text,
-            timestamp: currentClockLabel(),
-          },
-        ]);
-        return;
-      }
-
       if (json.sessionId) setSessionId(json.sessionId);
       if (json.ticketNumber) notifyStoreSync('tickets');
       if (json.returnData) notifyStoreSync('returns');
@@ -169,12 +152,10 @@ export default function ChatBot() {
           id: createClientId('err'),
           role: 'assistant',
           content: 'Connection issue reaching ShopAssist AI. Please try again.',
-          failedText: text,
           timestamp: currentClockLabel(),
         },
       ]);
     } finally {
-      inFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -307,16 +288,6 @@ export default function ChatBot() {
                 >
                   {m.content.trim() && (
                     <FormattedMessage content={m.content} darkBg={m.role === 'user'} />
-                  )}
-
-                  {m.failedText && (
-                    <button
-                      type="button"
-                      onClick={() => void sendMessage(m.failedText, { skipUserEcho: true, replaceMsgId: m.id })}
-                      className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-black text-white hover:opacity-85 transition"
-                    >
-                      <RotateCcw size={11} /> Retry
-                    </button>
                   )}
 
                   {/* Order Card */}

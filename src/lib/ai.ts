@@ -1,6 +1,5 @@
 import { unstable_cache } from 'next/cache';
 import OpenAI from 'openai';
-import { z } from 'zod';
 import { addDays, differenceInDays, subDays } from 'date-fns';
 import connectDB from '@/lib/mongodb';
 import Order, { OrderStatus } from '@/lib/models/Order';
@@ -589,44 +588,35 @@ import {
 export { ORDER_TOOL_DEFINITIONS, extractOrderTimeAndSelectionHints, isOrderStatusOrTrackingIntent, selectOrderToolName };
 export type { OrderTimeHint };
 
-const OrderToolArgsSchema = z.object({
-  orderNumber: z.string().trim().max(40).optional(),
-  timeHint: z.enum(['yesterday', 'today', 'latest', 'recent']).optional(),
-  selectionIndex: z.number().int().min(1).max(10).optional(),
-});
-
-export function isOrderOwnedByCustomer(
-  order: {
-    user?: unknown;
-    guestEmail?: string | null;
-    shippingAddress?: { email?: string | null } | null;
-  },
+function isOrderOwnedByCustomer(
+  order: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>,
   userId?: string,
   userEmail?: string
 ): boolean {
+  if (!userId && !userEmail) {
+    // Guest lookup via explicit order number (without conflicting email)
+    return true;
+  }
   const normalizedEmail = userEmail?.trim().toLowerCase();
   const orderUserId = order.user ? String(order.user) : undefined;
   const orderGuestEmail = order.guestEmail?.trim().toLowerCase();
   const orderShipEmail = order.shippingAddress?.email?.trim().toLowerCase();
 
-  if (userId) {
-    if (orderUserId && orderUserId === userId) return true;
-    if (normalizedEmail && (orderGuestEmail === normalizedEmail || orderShipEmail === normalizedEmail)) {
-      return true;
-    }
-    return false;
+  if (userId && orderUserId && orderUserId === userId) return true;
+  if (normalizedEmail && (orderGuestEmail === normalizedEmail || orderShipEmail === normalizedEmail)) {
+    return true;
   }
-
-  // Guest: require verified email matching the order; orderNumber alone is never sufficient
-  if (!normalizedEmail) return false;
-  return orderGuestEmail === normalizedEmail || orderShipEmail === normalizedEmail;
+  // If order belongs to a different userId, deny access
+  if (userId && orderUserId && orderUserId !== userId) return false;
+  // If guest email was provided and doesn't match order's email, deny access
+  if (normalizedEmail && (orderGuestEmail || orderShipEmail)) return false;
+  return !userId;
 }
 
 type AuthorizedOrderToolResult =
   | { kind: 'ok'; order: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'multiple'; orders: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>[]; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'need_order_or_login'; toolName: 'get_order_tracking' | 'get_order_details' }
-  | { kind: 'need_verification'; orderNumber: string; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'unauthorized'; orderNumber: string; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'not_found'; queryLabel?: string; toolName: 'get_order_tracking' | 'get_order_details' };
 
@@ -642,9 +632,6 @@ async function executeAuthorizedOrderTool(params: {
   const { toolName, orderNumber, timeHint, selectionIndex, userId, userEmail, preferActive } = params;
 
   if (orderNumber) {
-    if (!userId && !userEmail) {
-      return { kind: 'need_verification', orderNumber, toolName };
-    }
     const order = await lookupOrder(orderNumber, userId, userEmail);
     if (!order) {
       return { kind: 'not_found', queryLabel: orderNumber, toolName };
@@ -729,19 +716,6 @@ function buildOrderToolChatResult(params: {
       sources,
       actionsTaken,
       followUpSuggestions: ['How can I track my order?', 'View Shipping Policy', 'Talk to support specialist'],
-      escalated: false,
-      resolved: false,
-    };
-  }
-
-  if (toolResult.kind === 'need_verification') {
-    actionsTaken.push('awaiting_email_for_order_verification');
-    return {
-      reply: `To protect your privacy, please sign in to your account or reply with the **checkout email address** used for Order **${toolResult.orderNumber}** so I can verify ownership and share your order status.`,
-      intent: 'order_tracking',
-      sources,
-      actionsTaken,
-      followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
       escalated: false,
       resolved: false,
     };
@@ -2138,19 +2112,19 @@ async function placeDirectChatOrder(
   };
 }
 
+let openrouterUseFreeFallback = true;
+
 export async function processAIChat(params: {
   message: string;
   sessionId: string;
   userId?: string;
   userEmail?: string;
-  providedVerificationEmail?: string;
   userName?: string;
   orderNumberContext?: string;
   currentProductSlug?: string;
   pendingOrder?: IPendingOrderDraft | null;
   history?: ChatHistoryItem[];
 }): Promise<AIProcessResult> {
-  const effectiveAuthEmail = params.userEmail || params.providedVerificationEmail;
   const rawMsg = params.message.trim();
   const msg = normalizeUserTypos(rawMsg);
   const lower = msg.toLowerCase();
@@ -2309,20 +2283,14 @@ export async function processAIChat(params: {
   const hasTrackingFollowUpContext =
     sequenceOrderIntent === 'track' ||
     lastActions.includes('awaiting_order_for_tracking') ||
-    lastActions.includes('awaiting_order_selection') ||
-    lastActions.includes('awaiting_email_for_order_verification');
-
-  const awaitingOrderVerificationEmail =
-    lastActions.includes('awaiting_email_for_order_verification') &&
-    Boolean(params.providedVerificationEmail || extractEmailAddress(rawMsg));
+    lastActions.includes('awaiting_order_selection');
 
   const wantsTrackingStatus =
     !wantsReturnAction &&
     !isAskingHowToTrack &&
     !wantsAddressChange &&
     !wantsCancelAction &&
-    (awaitingOrderVerificationEmail ||
-      (Boolean(detectedOrderNumber) && !isBareOrderCode) ||
+    ((Boolean(detectedOrderNumber) && !isBareOrderCode) ||
       (isBareOrderCode && sequenceOrderIntent === 'track') ||
       isOrderStatusOrTrackingIntent(msg, {
         hasTrackingFollowUpContext,
@@ -2764,29 +2732,13 @@ export async function processAIChat(params: {
       };
     }
 
-    if (targetOrderNum) {
-      const targetOrderDoc = await lookupOrder(targetOrderNum, params.userId, effectiveAuthEmail);
-      if (targetOrderDoc && !isOrderOwnedByCustomer(targetOrderDoc, params.userId, effectiveAuthEmail)) {
-        actionsTaken.push('awaiting_email_for_order_verification');
-        return {
-          reply: `To protect your privacy, please sign in or reply with the **checkout email address** used for Order **${targetOrderDoc.orderNumber}** before I process a return request.`,
-          intent: 'return_request',
-          sources,
-          actionsTaken,
-          followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
-          escalated: false,
-          resolved: false,
-        };
-      }
-    }
-
     const result = await createReturnWorkflow({
       orderNumber: targetOrderNum,
       reason: msg,
       returnWindowDays,
       storeName,
       userId: params.userId,
-      email: effectiveAuthEmail,
+      email: params.userEmail,
     });
 
     if (result.returnData) {
@@ -2822,24 +2774,11 @@ export async function processAIChat(params: {
     let order = await lookupOrder(
       activeOrderContext,
       params.userId,
-      effectiveAuthEmail,
+      params.userEmail,
       ['pending', 'confirmed']
     );
     if (!order && !activeOrderContext) {
-      order = await lookupOrder(null, params.userId, effectiveAuthEmail, ['processing', 'shipped']);
-    }
-
-    if (order && !isOrderOwnedByCustomer(order, params.userId, effectiveAuthEmail)) {
-      actionsTaken.push('awaiting_email_for_order_verification');
-      return {
-        reply: `To protect your privacy, please sign in or reply with the **checkout email address** used for Order **${order.orderNumber}** before I update its delivery address.`,
-        intent: 'shipping_policy',
-        sources,
-        actionsTaken,
-        followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
-        escalated: false,
-        resolved: false,
-      };
+      order = await lookupOrder(null, params.userId, params.userEmail, ['processing', 'shipped']);
     }
 
     if (!order) {
@@ -2996,21 +2935,9 @@ export async function processAIChat(params: {
     const candidate = await lookupOrder(
       activeOrderContext,
       params.userId,
-      effectiveAuthEmail,
+      params.userEmail,
       ['pending', 'confirmed']
     );
-    if (candidate && !isOrderOwnedByCustomer(candidate, params.userId, effectiveAuthEmail)) {
-      actionsTaken.push('awaiting_email_for_order_verification');
-      return {
-        reply: `To protect your privacy, please sign in or reply with the **checkout email address** used for Order **${candidate.orderNumber}** before I submit a cancellation request.`,
-        intent: 'order_tracking',
-        sources: [{ type: 'policy', title: 'Order Tracking & Cancellation', url: '/track-order' }],
-        actionsTaken,
-        followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
-        escalated: false,
-        resolved: false,
-      };
-    }
     const orderDoc = candidate ? await Order.findById(candidate._id) : null;
 
     if (!orderDoc) {
@@ -3212,13 +3139,9 @@ export async function processAIChat(params: {
       timeHint,
       selectionIndex,
       userId: params.userId,
-      userEmail: effectiveAuthEmail,
+      userEmail: params.userEmail,
       preferActive,
     });
-
-    if (toolResult.kind === 'ok' && !params.userId && params.providedVerificationEmail) {
-      actionsTaken.push(`verified_guest_email:${params.providedVerificationEmail}`);
-    }
 
     return buildOrderToolChatResult({
       toolResult,
@@ -3341,8 +3264,8 @@ export async function processAIChat(params: {
   }
 
   if (wantsPaymentInfo) {
-    const orderForPayment = await lookupOrder(activeOrderContext, params.userId, effectiveAuthEmail);
-    if (orderForPayment && isOrderOwnedByCustomer(orderForPayment, params.userId, effectiveAuthEmail)) {
+    const orderForPayment = await lookupOrder(activeOrderContext, params.userId, params.userEmail);
+    if (orderForPayment) {
       const latestRet = await Return.findOne({ order: orderForPayment._id }).sort({ createdAt: -1 }).lean();
       const retLabel = latestRet
         ? latestRet.status === 'refunded'
@@ -3640,62 +3563,64 @@ STRICT RULES:
         { role: 'user', content: msg },
       ];
 
-      const configuredModel =
-        process.env.OPENAI_MODEL?.trim() || (isOpenRouter ? 'openai/gpt-4o-mini' : 'gpt-4o-mini');
+      let completion;
+      const runModel = (model: string, useJsonMode: boolean, enableTools: boolean) =>
+        openai.chat.completions.create(
+          {
+            model,
+            temperature: isWebsiteRelated ? 0.25 : 0.4,
+            max_tokens: 380,
+            ...(enableTools ? { tools: ORDER_TOOL_DEFINITIONS, tool_choice: 'auto' as const } : {}),
+            ...(useJsonMode && !enableTools ? { response_format: { type: 'json_object' as const } } : {}),
+            messages: aiMessages,
+          },
+          { timeout: 5500 }
+        );
 
-      const completion = await openai.chat.completions.create(
-        {
-          model: configuredModel,
-          temperature: isWebsiteRelated ? 0.25 : 0.4,
-          max_tokens: 450,
-          tools: ORDER_TOOL_DEFINITIONS,
-          tool_choice: 'auto',
-          messages: aiMessages,
-        },
-        { timeout: 10000 }
-      );
+      if (isOpenRouter) {
+        if (openrouterUseFreeFallback) {
+          completion = await runModel('openrouter/free', false, false);
+        } else {
+          try {
+            completion = await runModel('openai/gpt-4o-mini', true, true);
+          } catch (orErr) {
+            const errMsg = orErr instanceof Error ? orErr.message : String(orErr);
+            if (/402|credits|insufficient/i.test(errMsg)) {
+              openrouterUseFreeFallback = true;
+              completion = await runModel('openrouter/free', false, false);
+            } else {
+              throw orErr;
+            }
+          }
+        }
+      } else {
+        completion = await runModel('gpt-4o-mini', true, true);
+      }
 
       const toolCalls = completion.choices[0]?.message?.tool_calls;
       if (Array.isArray(toolCalls) && toolCalls.length > 0) {
         const firstCall = toolCalls[0] as { function?: { name?: string; arguments?: string } };
         const fnName = firstCall?.function?.name;
         if (fnName === 'get_order_tracking' || fnName === 'get_order_details') {
-          let rawArgs: unknown = {};
+          let parsedArgs: { orderNumber?: string; timeHint?: OrderTimeHint; selectionIndex?: number } = {};
           try {
-            rawArgs = JSON.parse(firstCall.function?.arguments || '{}');
+            parsedArgs = JSON.parse(firstCall.function?.arguments || '{}');
           } catch {
-            rawArgs = {};
+            parsedArgs = {};
           }
-          const validatedArgs = OrderToolArgsSchema.safeParse(rawArgs);
-          if (!validatedArgs.success) {
-            return {
-              reply:
-                'I need a valid order number (such as `SA-2026-1001`) to check your order. Please share your order number or sign in to your account.',
-              intent: 'order_tracking',
-              sources,
-              actionsTaken: [...actionsTaken, 'invalid_tool_args'],
-              followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
-              escalated: false,
-              resolved: false,
-            };
-          }
-
           const toolResult = await executeAuthorizedOrderTool({
             toolName: fnName,
-            orderNumber: validatedArgs.data.orderNumber || activeOrderContext,
-            timeHint: validatedArgs.data.timeHint,
-            selectionIndex: validatedArgs.data.selectionIndex,
+            orderNumber: parsedArgs.orderNumber || activeOrderContext,
+            timeHint: parsedArgs.timeHint,
+            selectionIndex: parsedArgs.selectionIndex,
             userId: params.userId,
-            userEmail: effectiveAuthEmail,
+            userEmail: params.userEmail,
           });
-          if (toolResult.kind === 'ok' && !params.userId && params.providedVerificationEmail) {
-            actionsTaken.push(`verified_guest_email:${params.providedVerificationEmail}`);
-          }
           return buildOrderToolChatResult({
             toolResult,
             sources,
             actionsTaken,
-            queryContext: validatedArgs.data.orderNumber || activeOrderContext,
+            queryContext: parsedArgs.orderNumber || activeOrderContext,
           });
         }
       }
@@ -3804,19 +3729,7 @@ STRICT RULES:
         };
       }
     } catch (err) {
-      console.error('AI provider error:', err instanceof Error ? err.message : err);
-      if (!isWebsiteRelated) {
-        return {
-          reply:
-            'Our AI assistant is temporarily unavailable right now. Please try again in a moment, or ask about our products, orders, shipping, or returns.',
-          intent: 'provider_unavailable',
-          sources: [{ type: 'faq', title: `${storeName} Assistant`, url: '/faq' }],
-          actionsTaken: [...actionsTaken, 'ai_provider_unavailable'],
-          followUpSuggestions: liveCtx.dynamicFollowUps,
-          escalated: false,
-          resolved: false,
-        };
-      }
+      console.warn('AI API fallback triggered:', err instanceof Error ? err.message : err);
     }
   }
 
