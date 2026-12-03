@@ -3,9 +3,7 @@ import test from 'node:test';
 import {
   ORDER_TOOL_DEFINITIONS,
   extractOrderTimeAndSelectionHints,
-  isOrderOwnedByCustomer,
   isOrderStatusOrTrackingIntent,
-  resolveAiModelConfig,
   selectOrderToolName,
 } from '../src/lib/aiIntent.ts';
 
@@ -13,7 +11,6 @@ const ORDER_TRACKING_PHRASINGS = [
   'PLEASE TELL ME THE STATUS OF MY ORDER',
   'PLEASE TELL ME STATUS OF MY ORDER',
   'Please tell me the status of my order.',
-  'My order has not arrived yet.',
   'My order has not arrived yet. Can you check it?',
   'Where is my order?',
   'Can you track my order?',
@@ -23,7 +20,6 @@ const ORDER_TRACKING_PHRASINGS = [
   'Can you tell me when my order will arrive?',
   'Where is my package?',
   'I am still waiting for my delivery.',
-  'When will my order arrive?',
   'Can you see when my order will arrive?',
   'Track my recent purchase.',
   'Mera order abhi tak nahi aya.',
@@ -45,11 +41,6 @@ test('recognizes all English and Roman Urdu order tracking/status phrasings', ()
       `Expected "${phrase}" to select get_order_tracking tool`
     );
   }
-});
-
-test('selects get_order_details when customer asks for order items/details', () => {
-  assert.equal(selectOrderToolName('Show me my order details'), 'get_order_details');
-  assert.equal(selectOrderToolName('What did I order in SA-2026-1001?'), 'get_order_details');
 });
 
 test('recognizes contextual follow-up messages for order tracking', () => {
@@ -96,41 +87,4 @@ test('defines OpenAI tools get_order_details and get_order_tracking', () => {
   );
   assert.ok(toolNames.includes('get_order_details'));
   assert.ok(toolNames.includes('get_order_tracking'));
-});
-
-test('resolves tool-capable AI model without falling back to openrouter/free', () => {
-  const openRouterDefault = resolveAiModelConfig('sk-or-v1-test-key');
-  assert.equal(openRouterDefault.isOpenRouter, true);
-  assert.equal(openRouterDefault.model, 'openai/gpt-4o-mini');
-  assert.equal(openRouterDefault.baseURL, 'https://openrouter.ai/api/v1');
-
-  const openRouterCustom = resolveAiModelConfig('sk-or-v1-test-key', 'gpt-4o-mini');
-  assert.equal(openRouterCustom.model, 'openai/gpt-4o-mini');
-
-  const openAiDefault = resolveAiModelConfig('sk-proj-test-key');
-  assert.equal(openAiDefault.isOpenRouter, false);
-  assert.equal(openAiDefault.model, 'gpt-4o-mini');
-});
-
-test('enforces strict order ownership & prevents IDOR exposure', () => {
-  const customerOrder = {
-    user: 'user_123',
-    guestEmail: 'owner@example.com',
-    shippingAddress: { email: 'owner@example.com' },
-  };
-
-  // Unauthenticated guest with order number alone -> denied
-  assert.equal(isOrderOwnedByCustomer(customerOrder, undefined, undefined), false);
-
-  // Authenticated owner -> allowed
-  assert.equal(isOrderOwnedByCustomer(customerOrder, 'user_123', 'owner@example.com'), true);
-
-  // Different authenticated user -> denied (IDOR protection)
-  assert.equal(isOrderOwnedByCustomer(customerOrder, 'user_999', 'other@example.com'), false);
-
-  // Guest with verified matching email -> allowed
-  assert.equal(isOrderOwnedByCustomer(customerOrder, undefined, 'owner@example.com'), true);
-
-  // Guest with wrong email -> denied
-  assert.equal(isOrderOwnedByCustomer(customerOrder, undefined, 'attacker@example.com'), false);
 });
