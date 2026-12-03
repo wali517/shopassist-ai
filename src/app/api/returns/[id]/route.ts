@@ -86,7 +86,7 @@ export async function PUT(
         const refundRes = await refundOrderPayment({
           order,
           actor: 'admin',
-          amountPKR: ret.refundAmount || order.total,
+          amountUSD: ret.refundAmount || order.total,
           note: adminNote || `Stripe refund approved by Admin for Return ${ret.returnNumber}`,
         });
         ret.refundReference = refundRes.refundReference || ret.refundReference;

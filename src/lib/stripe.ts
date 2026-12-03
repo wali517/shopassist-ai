@@ -25,14 +25,14 @@ export async function getStripeClient(): Promise<Stripe> {
 }
 
 export async function createCardPaymentIntent(params: {
-  amountPKR: number;
+  amountUSD: number;
   orderNumber: string;
   orderId: string;
   customerEmail: string;
   customerName: string;
 }) {
   const stripe = await getStripeClient();
-  const amountInSmallestUnit = Math.max(Math.round(params.amountPKR * 100), 50);
+  const amountInSmallestUnit = Math.max(Math.round(params.amountUSD * 100), 50);
 
   const paymentIntent = await stripe.paymentIntents.create({
     amount: amountInSmallestUnit,
@@ -55,13 +55,13 @@ export interface StripeRefundResult {
   canceledIntent: boolean;
   refundId?: string;
   status: string;
-  amountRefundedPKR?: number;
+  amountRefundedUSD?: number;
   note: string;
 }
 
 export async function refundStripePaymentIntent(params: {
   paymentIntentId: string;
-  amountPKR?: number;
+  amountUSD?: number;
   reason?: 'requested_by_customer' | 'duplicate' | 'fraudulent';
   metadata?: Record<string, string>;
 }): Promise<StripeRefundResult> {
@@ -76,21 +76,21 @@ export async function refundStripePaymentIntent(params: {
     const fullExisting = existingRefunds.data.find(
       (r) => r.status === 'succeeded' || r.status === 'pending'
     );
-    if (fullExisting && !params.amountPKR) {
+    if (fullExisting && !params.amountUSD) {
       return {
         executed: true,
         refunded: true,
         canceledIntent: false,
         refundId: fullExisting.id,
         status: fullExisting.status || 'succeeded',
-        amountRefundedPKR: Math.round((fullExisting.amount || 0) / 100),
+        amountRefundedUSD: Math.round((fullExisting.amount || 0) / 100),
         note: `Stripe refund verified (${fullExisting.id})`,
       };
     }
 
     const amountUnits =
-      typeof params.amountPKR === 'number' && params.amountPKR > 0
-        ? Math.min(Math.round(params.amountPKR * 100), pi.amount_received || pi.amount)
+      typeof params.amountUSD === 'number' && params.amountUSD > 0
+        ? Math.min(Math.round(params.amountUSD * 100), pi.amount_received || pi.amount)
         : undefined;
 
     const refund = await stripe.refunds.create({
@@ -106,7 +106,7 @@ export async function refundStripePaymentIntent(params: {
       canceledIntent: false,
       refundId: refund.id,
       status: refund.status || 'succeeded',
-      amountRefundedPKR: Math.round((refund.amount || 0) / 100),
+      amountRefundedUSD: Math.round((refund.amount || 0) / 100),
       note: `Automatic Stripe refund completed (${refund.id})`,
     };
   }

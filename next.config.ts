@@ -11,25 +11,6 @@ const nextConfig: NextConfig = {
       },
     },
   },
-  webpack: (config) => {
-    for (const rule of config.module.rules) {
-      if (rule && typeof rule === "object" && Array.isArray(rule.oneOf)) {
-        for (const oneOfRule of rule.oneOf) {
-          if (
-            oneOfRule &&
-            oneOfRule.test instanceof RegExp &&
-            oneOfRule.test.test("globals.css") &&
-            Array.isArray(oneOfRule.use)
-          ) {
-            oneOfRule.use.push({
-              loader: require.resolve("@tailwindcss/turbopack"),
-            });
-          }
-        }
-      }
-    }
-    return config;
-  },
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "pk.sapphireonline.pk", pathname: "/**" },

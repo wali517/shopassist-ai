@@ -3347,7 +3347,9 @@ export async function processAIChat(params: {
           ? {
             baseURL: 'https://openrouter.ai/api/v1',
             defaultHeaders: {
-              'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000',
+              'HTTP-Referer':
+                process.env.NEXT_PUBLIC_APP_URL ||
+                (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'https://shopassistai.com'),
               'X-Title': storeName,
             },
           }

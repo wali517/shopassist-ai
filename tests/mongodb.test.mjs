@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import mongoose from 'mongoose';
-import { connectDB, getMongoUri, sanitizeMongoError } from '../src/lib/mongodb.ts';
+import { connectDB, getMongoUri, sanitizeMongoError } from '../.test-dist/mongodb.js';
 
 function readDevMongoUriFromEnvLocal() {
   const envPath = path.resolve(process.cwd(), '.env.local');

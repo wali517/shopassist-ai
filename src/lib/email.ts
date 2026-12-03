@@ -27,6 +27,13 @@ function isRealRecipient(email?: string | null): boolean {
   return !['guest@shopassist.ai', 'guest@shopassistai.com', 'customer@shopassist.ai'].includes(trimmed);
 }
 
+export function getAppBaseUrl(): string {
+  const configured = (process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL || '').trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
+  return process.env.NODE_ENV === 'production' ? 'https://shopassistai.com' : 'http://localhost:3000';
+}
+
 export async function resolveSmtpConfig() {
   await connectDB();
   const settings = await StoreSettings.findOne({ key: 'global' }).lean();
@@ -250,7 +257,7 @@ export async function sendOrderConfirmationEmail(order: {
   items: { name: string; quantity: number; price: number; size?: string }[];
   estimatedDelivery?: Date;
 }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = getAppBaseUrl();
   const itemsHtml = order.items
     .map(
       (i) =>
@@ -290,7 +297,7 @@ export async function sendOrderTrackingEmail(order: {
   carrier?: string;
   note?: string;
 }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = getAppBaseUrl();
   const isCancelled = order.status === 'cancelled';
   const isDelivered = order.status === 'delivered';
   return sendStoreEmail({
@@ -320,7 +327,7 @@ export async function sendPaymentFailedEmail(params: {
   orderNumber: string;
   total: number;
 }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = getAppBaseUrl();
   return sendStoreEmail({
     to: params.email,
     subject: `Payment Issue — Order ${params.orderNumber} | ShopAssist AI`,
@@ -374,7 +381,7 @@ export async function sendTicketCreatedEmail(params: {
   subject: string;
   message: string;
 }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = getAppBaseUrl();
   return sendStoreEmail({
     to: params.email,
     subject: `Support Ticket Received [${params.ticketNumber}] — ${params.subject}`,
@@ -403,7 +410,7 @@ export async function sendTicketReplyEmail(params: {
   status: string;
   replyMessage?: string;
 }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = getAppBaseUrl();
   const hasReply = Boolean(params.replyMessage && params.replyMessage.trim());
   return sendStoreEmail({
     to: params.email,
@@ -430,7 +437,7 @@ export async function sendTicketReplyEmail(params: {
 }
 
 export async function sendWelcomeEmail(params: { email: string; name: string }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = getAppBaseUrl();
   return sendStoreEmail({
     to: params.email,
     subject: 'Welcome to ShopAssist AI — Your Account Is Ready',
@@ -448,7 +455,7 @@ export async function sendWelcomeEmail(params: { email: string; name: string }) 
 }
 
 export async function sendNewsletterWelcomeEmail(params: { email: string }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = getAppBaseUrl();
   return sendStoreEmail({
     to: params.email,
     subject: 'Subscribed to ShopAssist AI Updates + WELCOME10 Offer',
@@ -470,7 +477,7 @@ export async function sendAccountSecurityEmail(params: {
   name: string;
   summary: string;
 }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = getAppBaseUrl();
   return sendStoreEmail({
     to: params.email,
     subject: 'Account Security & Profile Update | ShopAssist AI',

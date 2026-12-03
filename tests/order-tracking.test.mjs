@@ -7,11 +7,11 @@ import {
   executeAuthorizedOrderToolWithStore,
   buildOrderToolChatResult,
   sanitizeTrackingUrl,
-} from '../src/lib/orderTracking.ts';
+} from '../.test-dist/orderTracking.js';
 import {
   isOrderStatusOrTrackingIntent,
   selectOrderToolName,
-} from '../src/lib/aiIntent.ts';
+} from '../.test-dist/aiIntent.js';
 
 function createMockStore(orders) {
   return {

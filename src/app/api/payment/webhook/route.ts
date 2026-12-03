@@ -14,7 +14,18 @@ export async function POST(request: NextRequest) {
   try {
     const rawBody = await request.text();
     const signature = request.headers.get('stripe-signature');
-    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+
+    if (process.env.NODE_ENV === 'production' && (!webhookSecret || !signature)) {
+      return NextResponse.json(
+        { error: 'Missing Stripe webhook signature or secret' },
+        { status: 400 }
+      );
+    }
+
+    if (webhookSecret && !signature) {
+      return NextResponse.json({ error: 'Missing stripe-signature header' }, { status: 400 });
+    }
 
     const stripe = await getStripeClient();
     let event: Stripe.Event;
@@ -68,7 +79,7 @@ export async function POST(request: NextRequest) {
         const order = await Order.findOne({ stripePaymentIntentId: piId });
         if (order) {
           const latestRefundId = charge.refunds?.data?.[0]?.id || order.refundReference;
-          const amountPKR = Math.round((charge.amount_refunded || 0) / 100) || order.total;
+          const amountUSD = Math.round((charge.amount_refunded || 0) / 100) || order.total;
           const nextStatus = order.status === 'cancelled' ? 'cancelled' : 'refunded';
           const alreadyRecorded =
             order.paymentStatus === 'refunded' &&
@@ -77,7 +88,7 @@ export async function POST(request: NextRequest) {
           if (!alreadyRecorded) {
             order.paymentStatus = 'refunded';
             order.status = nextStatus;
-            order.refundAmount = amountPKR;
+            order.refundAmount = amountUSD;
             if (latestRefundId) order.refundReference = latestRefundId;
             order.statusHistory.push({
               status: nextStatus,
