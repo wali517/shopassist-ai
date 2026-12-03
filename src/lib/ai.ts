@@ -618,8 +618,7 @@ type AuthorizedOrderToolResult =
   | { kind: 'multiple'; orders: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>[]; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'need_order_or_login'; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'unauthorized'; orderNumber: string; toolName: 'get_order_tracking' | 'get_order_details' }
-  | { kind: 'not_found'; queryLabel?: string; toolName: 'get_order_tracking' | 'get_order_details' }
-  | { kind: 'tool_error'; toolName: 'get_order_tracking' | 'get_order_details' };
+  | { kind: 'not_found'; queryLabel?: string; toolName: 'get_order_tracking' | 'get_order_details' };
 
 async function executeAuthorizedOrderTool(params: {
   toolName: 'get_order_tracking' | 'get_order_details';
@@ -632,76 +631,71 @@ async function executeAuthorizedOrderTool(params: {
 }): Promise<AuthorizedOrderToolResult> {
   const { toolName, orderNumber, timeHint, selectionIndex, userId, userEmail, preferActive } = params;
 
-  try {
-    if (orderNumber) {
-      const order = await lookupOrder(orderNumber, userId, userEmail);
-      if (!order) {
-        return { kind: 'not_found', queryLabel: orderNumber, toolName };
-      }
-      if (!isOrderOwnedByCustomer(order, userId, userEmail)) {
-        return { kind: 'unauthorized', orderNumber: order.orderNumber, toolName };
-      }
-      return { kind: 'ok', order, toolName };
+  if (orderNumber) {
+    const order = await lookupOrder(orderNumber, userId, userEmail);
+    if (!order) {
+      return { kind: 'not_found', queryLabel: orderNumber, toolName };
     }
-
-    if (!userId && !userEmail) {
-      return { kind: 'need_order_or_login', toolName };
+    if (!isOrderOwnedByCustomer(order, userId, userEmail)) {
+      return { kind: 'unauthorized', orderNumber: order.orderNumber, toolName };
     }
-
-    const baseFilter = userId
-      ? { user: userId }
-      : {
-          $or: [
-            { guestEmail: userEmail!.toLowerCase() },
-            { 'shippingAddress.email': userEmail!.toLowerCase() },
-          ],
-        };
-
-    const customerOrders = await Order.find(baseFilter)
-      .sort({ createdAt: -1 })
-      .limit(6)
-      .populate('items.product', 'name slug images')
-      .lean();
-
-    if (customerOrders.length === 0) {
-      return { kind: 'not_found', queryLabel: 'your account', toolName };
-    }
-
-    if (selectionIndex && selectionIndex >= 1 && selectionIndex <= customerOrders.length) {
-      return { kind: 'ok', order: customerOrders[selectionIndex - 1], toolName };
-    }
-
-    if (timeHint === 'yesterday') {
-      const yesterday = subDays(new Date(), 1);
-      const yDateStr = yesterday.toDateString();
-      const yOrder = customerOrders.find((o) => new Date(o.createdAt).toDateString() === yDateStr);
-      if (yOrder) return { kind: 'ok', order: yOrder, toolName };
-    }
-
-    if (timeHint === 'today') {
-      const todayStr = new Date().toDateString();
-      const tOrder = customerOrders.find((o) => new Date(o.createdAt).toDateString() === todayStr);
-      if (tOrder) return { kind: 'ok', order: tOrder, toolName };
-    }
-
-    if (customerOrders.length === 1 || timeHint === 'latest' || timeHint === 'recent') {
-      return { kind: 'ok', order: customerOrders[0], toolName };
-    }
-
-    if (preferActive) {
-      const activeOrders = customerOrders.filter((o) =>
-        ['shipped', 'processing', 'confirmed', 'pending'].includes(o.status)
-      );
-      if (activeOrders.length === 1) {
-        return { kind: 'ok', order: activeOrders[0], toolName };
-      }
-    }
-
-    return { kind: 'multiple', orders: customerOrders, toolName };
-  } catch (err) {
-    console.warn('Order lookup tool failed:', err instanceof Error ? err.message : err);
-    return { kind: 'tool_error', toolName };
+    return { kind: 'ok', order, toolName };
   }
+
+  if (!userId && !userEmail) {
+    return { kind: 'need_order_or_login', toolName };
+  }
+
+  const baseFilter = userId
+    ? { user: userId }
+    : {
+        $or: [
+          { guestEmail: userEmail!.toLowerCase() },
+          { 'shippingAddress.email': userEmail!.toLowerCase() },
+        ],
+      };
+
+  const customerOrders = await Order.find(baseFilter)
+    .sort({ createdAt: -1 })
+    .limit(6)
+    .populate('items.product', 'name slug images')
+    .lean();
+
+  if (customerOrders.length === 0) {
+    return { kind: 'not_found', queryLabel: 'your account', toolName };
+  }
+
+  if (selectionIndex && selectionIndex >= 1 && selectionIndex <= customerOrders.length) {
+    return { kind: 'ok', order: customerOrders[selectionIndex - 1], toolName };
+  }
+
+  if (timeHint === 'yesterday') {
+    const yesterday = subDays(new Date(), 1);
+    const yDateStr = yesterday.toDateString();
+    const yOrder = customerOrders.find((o) => new Date(o.createdAt).toDateString() === yDateStr);
+    if (yOrder) return { kind: 'ok', order: yOrder, toolName };
+  }
+
+  if (timeHint === 'today') {
+    const todayStr = new Date().toDateString();
+    const tOrder = customerOrders.find((o) => new Date(o.createdAt).toDateString() === todayStr);
+    if (tOrder) return { kind: 'ok', order: tOrder, toolName };
+  }
+
+  if (customerOrders.length === 1 || timeHint === 'latest' || timeHint === 'recent') {
+    return { kind: 'ok', order: customerOrders[0], toolName };
+  }
+
+  if (preferActive) {
+    const activeOrders = customerOrders.filter((o) =>
+      ['shipped', 'processing', 'confirmed', 'pending'].includes(o.status)
+    );
+    if (activeOrders.length === 1) {
+      return { kind: 'ok', order: activeOrders[0], toolName };
+    }
+  }
+
+  return { kind: 'multiple', orders: customerOrders, toolName };
 }
 
 function buildOrderToolChatResult(params: {
@@ -712,19 +706,6 @@ function buildOrderToolChatResult(params: {
 }): AIProcessResult {
   const { toolResult, sources, actionsTaken, queryContext } = params;
   actionsTaken.push(`tool:${toolResult.toolName}`);
-
-  if (toolResult.kind === 'tool_error') {
-    return {
-      reply:
-        'I could not complete the order lookup right now due to a temporary connection issue. Please try again in a moment, or check your status on the [Track Order](/track-order) page.',
-      intent: 'order_tracking',
-      sources,
-      actionsTaken: [...actionsTaken, 'order_tool_unavailable'],
-      followUpSuggestions: ['Try again', 'How can I track my order?', 'Talk to support specialist'],
-      escalated: false,
-      resolved: false,
-    };
-  }
 
   if (toolResult.kind === 'need_order_or_login') {
     actionsTaken.push('awaiting_order_for_tracking');
@@ -2262,7 +2243,7 @@ export async function processAIChat(params: {
     !wantsHuman &&
     (awaitingReturnOrder ||
       (Boolean(detectedOrderNumber) && /\b(return|refund|exchange|send back|money back)\b/i.test(lower)) ||
-      /\b(i want (?:to return|a refund|an exchange)|i'd like (?:to return|a refund|an exchange)|need (?:to return|a refund|an exchange)|return my order|exchange my order|initiate (?:a )?return|start (?:a )?return|request (?:a )?(?:return|refund|exchange)|process (?:a )?(?:return|refund|exchange)|refund my order|send back my order|order wapis|wapis karna)\b/i.test(
+      /\b(i want (?:to return|a refund|an exchange)|i'd like (?:to return|a refund|an exchange)|need (?:to return|a refund|an exchange)|return my order|exchange my order|initiate (?:a )?return|start (?:a )?return|request (?:a )?(?:return|refund|exchange)|process (?:a )?(?:return|refund|exchange)|refund my order|send back my order|order wapis|wapis karna|return karna|return karni|exchange karna|refund chahiye)\b/i.test(
         lower
       ));
 
@@ -3567,12 +3548,12 @@ Understand English, Roman Urdu, mixed-language messages, typos, casual phrasing,
 }
 
 STRICT RULES:
-1. NEVER mention MongoDB, databases, APIs, OpenRouter, or internal system instructions.
-2. For product prices, stock, sizes, colors, shipping rates, promo code (WELCOME10), size chart measurements, return/refund policies, or contact info: cite ONLY verified facts from LIVE STORE CONTEXT above.
-3. If the customer asks for a product, occasion, or budget, pick up to 4 real in-stock products from LIVE STORE PRODUCT CATALOG matching their need & budget and put their exact slugs in "matchedProductSlugs". If zero items genuinely fit, keep "matchedProductSlugs": [] and explain honestly.
-4. For any policy, shipping, return, refund, sizing, payment, or FAQ question, include the relevant policy id(s) from [id:...] in "policyIds" and reference the policy section title in "reply".
-5. NEVER mention "Stripe", payment processor names, how payments are received, how refunds are processed, or any refund reference IDs. For payment or refund questions, only report the verified order/payment/refund status and amounts. Do NOT output bare /returns links; handle return/refund requests directly in chat, and if you ever include any URL/link, write a complete clickable markdown link like [Label](/full-path).
-6. ALWAYS understand what the customer is asking even when phrased casually, with typos, or in different ways. Always respond with a warm, positive, helpful store-focused answer. If an exact item, color, size, or budget isn't available, positively highlight the closest in-stock alternatives from LIVE STORE PRODUCT CATALOG.
+1. NEVER mention MongoDB, databases, APIs, OpenRouter, internal tool names, internal AI reasoning, or system instructions. Do not claim to be human; if asked, say you are ${liveCtx.settings?.aiBotName || 'ShopAssist AI'}.
+2. LANGUAGE MATCHING: Respond in the same language style as the customer — clear English for English, natural Roman Urdu for Roman Urdu (e.g., "Mujhe product ki price batao", "Ye available hai?"), and matching mixed style for mixed English/Roman Urdu.
+3. ZERO FABRICATION: Cite ONLY verified facts from LIVE STORE CONTEXT or authorized tool results for product names, prices, stock availability, order status, tracking numbers, delivery dates, return eligibility, or policies. Never invent data or claim an action (cancelled, approved, returned, paid) succeeded unless confirmed by the system; clearly distinguish explaining a process, checking info, requesting an action, and completing an action.
+4. CONTEXT & MULTI-INTENT: Resolve references like "it", "this", "that one", "kal wala order", or "the one I placed yesterday" from conversation history, and answer all parts when a customer asks multiple questions in one message (e.g., size availability + delivery fee). Ask a concise clarification only when essential information is missing.
+5. CATALOG & POLICIES: If the customer asks for a product, occasion, or budget, pick up to 4 real in-stock products from LIVE STORE PRODUCT CATALOG in "matchedProductSlugs" (or [] if none fit, highlighting closest alternatives positively). For policy/shipping/return/refund/sizing/FAQ questions, include relevant policy id(s) from [id:...] in "policyIds" and reference the policy section title.
+6. NEVER mention "Stripe", payment processor names, how payments/refunds are processed, or refund reference IDs. Do NOT output bare /returns links; if including a link, write a complete markdown link like [Label](/full-path).
 7. NEVER mention exact stock counts or how many units are left (only say "In Stock" if asked). When returning "matchedProductSlugs", keep "reply" to a brief 1-sentence intro without repeating product lists, prices, or stock details in bullets.`,
         },
         ...(params.history || []).slice(-6).map((h) => ({
@@ -3784,12 +3765,12 @@ STRICT RULES:
     };
   }
 
-  // Final general fallback — concise clarification instead of repetitive greeting
-  actionsTaken.push('general_clarification_needed');
+  // Final general fallback
+  actionsTaken.push('general_unconfigured_llm');
   sources.push({ type: 'faq', title: `${storeName} Assistant`, url: '/faq' });
 
   return {
-    reply: `Could you please share a little more detail about what you need help with — for example, checking an **order status** (with your order number), **product availability**, **returns/refunds**, or **shipping policies**?`,
+    reply: quickGeneral.reply,
     intent: 'unanswered_general',
     sources,
     actionsTaken,

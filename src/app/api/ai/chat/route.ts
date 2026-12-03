@@ -188,18 +188,9 @@ export async function POST(request: NextRequest) {
     const effectiveSessionEmail = allowSessionUser ? session?.user?.email : undefined;
     const effectiveSessionName = allowSessionUser ? session?.user?.name : undefined;
 
-    let sessionId = incomingSessionId || `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const sessionId = incomingSessionId || `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
     let aiSession = await AISession.findOne({ sessionId });
-    if (
-      aiSession &&
-      aiSession.user &&
-      (!allowSessionUser || (effectiveUserId && String(aiSession.user) !== String(effectiveUserId)))
-    ) {
-      sessionId = `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      aiSession = null;
-    }
-
     if (!aiSession) {
       aiSession = await AISession.create({
         sessionId,
@@ -208,8 +199,6 @@ export async function POST(request: NextRequest) {
         messages: [],
         orderNumberContext,
       });
-    } else if (effectiveUserId && !aiSession.user) {
-      aiSession.user = effectiveUserId as unknown as typeof aiSession.user;
     }
 
     const history = aiSession.messages.slice(-8).map((m) => ({
