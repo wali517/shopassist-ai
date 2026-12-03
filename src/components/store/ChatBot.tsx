@@ -22,11 +22,14 @@ import { useStoreData } from '@/components/providers/Providers';
 import { notifyStoreSync } from '@/lib/sync';
 import { getTabSession } from '@/lib/tabAuth';
 import type { AIOrderSummary, AIProductCard, AIReturnSummary, AISource } from '@/lib/ai';
+import { parseSafeChatApiResponse } from '@/lib/aiIntent';
 
 interface ChatItem {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  isError?: boolean;
+  retryPrompt?: string;
   sources?: AISource[];
   orderData?: AIOrderSummary;
   returnData?: AIReturnSummary;
@@ -83,6 +86,7 @@ export default function ChatBot() {
   }, [storefront, defaultGreeting, quickActions, messages.length]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inFlightRef = useRef(false);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
@@ -90,8 +94,9 @@ export default function ChatBot() {
 
   const sendMessage = async (textToSend?: string) => {
     const text = (textToSend ?? input).trim();
-    if (!text || loading) return;
+    if (!text || loading || inFlightRef.current) return;
 
+    inFlightRef.current = true;
     const activeSessionId = sessionId === 'chat_initial' ? createClientId('chat') : sessionId;
     if (sessionId === 'chat_initial') setSessionId(activeSessionId);
 
@@ -106,11 +111,15 @@ export default function ChatBot() {
     if (!textToSend) setInput('');
     setLoading(true);
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 20000);
+
     try {
       const tabUser = getTabSession();
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           message: text,
           sessionId: activeSessionId,
@@ -120,42 +129,54 @@ export default function ChatBot() {
           currentProductSlug,
         }),
       });
-      const json = await res.json();
-      if (json.sessionId) setSessionId(json.sessionId);
-      if (json.ticketNumber) notifyStoreSync('tickets');
-      if (json.returnData) notifyStoreSync('returns');
-      if (json.orderData) notifyStoreSync('orders');
-      notifyStoreSync('ai');
+
+      let json: Record<string, unknown> | null = null;
+      try {
+        json = (await res.json()) as Record<string, unknown>;
+      } catch {
+        json = null;
+      }
+
+      const parsed = parseSafeChatApiResponse(res.ok, json);
+      if (parsed.sessionId) setSessionId(parsed.sessionId);
+      if (parsed.ticketNumber) notifyStoreSync('tickets');
+      if (parsed.returnData) notifyStoreSync('returns');
+      if (parsed.orderData) notifyStoreSync('orders');
+      if (parsed.ok) notifyStoreSync('ai');
 
       const botMsg: ChatItem = {
         id: createClientId('a'),
         role: 'assistant',
-        content:
-          typeof json.reply === 'string'
-            ? json.reply
-            : json.orderData || json.returnData
-              ? ''
-              : 'Unable to process that request right now. Please try again.',
-        sources: json.sources,
-        orderData: json.orderData,
-        returnData: json.returnData,
-        suggestedProducts: json.suggestedProducts,
-        ticketNumber: json.ticketNumber,
-        followUpSuggestions: json.followUpSuggestions,
+        content: parsed.content,
+        isError: parsed.isError,
+        retryPrompt: parsed.isError ? text : undefined,
+        sources: parsed.sources as AISource[] | undefined,
+        orderData: parsed.orderData as AIOrderSummary | undefined,
+        returnData: parsed.returnData as AIReturnSummary | undefined,
+        suggestedProducts: parsed.suggestedProducts as AIProductCard[] | undefined,
+        ticketNumber: parsed.ticketNumber,
+        followUpSuggestions: parsed.followUpSuggestions,
         timestamp: currentClockLabel(),
       };
       setMessages((prev) => [...prev, botMsg]);
-    } catch {
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
       setMessages((prev) => [
         ...prev,
         {
           id: createClientId('err'),
           role: 'assistant',
-          content: 'Connection issue reaching ShopAssist AI. Please try again.',
+          isError: true,
+          retryPrompt: text,
+          content: isTimeout
+            ? 'The request took too long to respond. Please try again.'
+            : 'Connection issue reaching ShopAssist AI. Please try again.',
           timestamp: currentClockLabel(),
         },
       ]);
     } finally {
+      clearTimeout(timeoutId);
+      inFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -455,14 +476,27 @@ export default function ChatBot() {
                   )}
                 </div>
 
+                {/* Retry Failed Message */}
+                {m.role === 'assistant' && m.isError && m.retryPrompt && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => sendMessage(m.retryPrompt)}
+                    className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border border-red-300 bg-red-50 text-red-700 hover:bg-red-100 disabled:opacity-50"
+                  >
+                    <RotateCcw size={11} /> Retry
+                  </button>
+                )}
+
                 {/* Follow-up Suggestion Pills */}
                 {m.role === 'assistant' && m.followUpSuggestions && m.followUpSuggestions.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 mt-2 max-w-[92%]">
                     {m.followUpSuggestions.map((s) => (
                       <button
                         key={s}
+                        disabled={loading}
                         onClick={() => sendMessage(s)}
-                        className="text-[11px] px-2.5 py-1 rounded-full border border-gray-300 bg-white text-[#333333] hover:border-black hover:text-black text-left"
+                        className="text-[11px] px-2.5 py-1 rounded-full border border-gray-300 bg-white text-[#333333] hover:border-black hover:text-black disabled:opacity-50 text-left"
                       >
                         {s}
                       </button>

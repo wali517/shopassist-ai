@@ -618,7 +618,8 @@ type AuthorizedOrderToolResult =
   | { kind: 'multiple'; orders: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>[]; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'need_order_or_login'; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'unauthorized'; orderNumber: string; toolName: 'get_order_tracking' | 'get_order_details' }
-  | { kind: 'not_found'; queryLabel?: string; toolName: 'get_order_tracking' | 'get_order_details' };
+  | { kind: 'not_found'; queryLabel?: string; toolName: 'get_order_tracking' | 'get_order_details' }
+  | { kind: 'tool_error'; toolName: 'get_order_tracking' | 'get_order_details' };
 
 async function executeAuthorizedOrderTool(params: {
   toolName: 'get_order_tracking' | 'get_order_details';
@@ -631,71 +632,76 @@ async function executeAuthorizedOrderTool(params: {
 }): Promise<AuthorizedOrderToolResult> {
   const { toolName, orderNumber, timeHint, selectionIndex, userId, userEmail, preferActive } = params;
 
-  if (orderNumber) {
-    const order = await lookupOrder(orderNumber, userId, userEmail);
-    if (!order) {
-      return { kind: 'not_found', queryLabel: orderNumber, toolName };
+  try {
+    if (orderNumber) {
+      const order = await lookupOrder(orderNumber, userId, userEmail);
+      if (!order) {
+        return { kind: 'not_found', queryLabel: orderNumber, toolName };
+      }
+      if (!isOrderOwnedByCustomer(order, userId, userEmail)) {
+        return { kind: 'unauthorized', orderNumber: order.orderNumber, toolName };
+      }
+      return { kind: 'ok', order, toolName };
     }
-    if (!isOrderOwnedByCustomer(order, userId, userEmail)) {
-      return { kind: 'unauthorized', orderNumber: order.orderNumber, toolName };
+
+    if (!userId && !userEmail) {
+      return { kind: 'need_order_or_login', toolName };
     }
-    return { kind: 'ok', order, toolName };
-  }
 
-  if (!userId && !userEmail) {
-    return { kind: 'need_order_or_login', toolName };
-  }
+    const baseFilter = userId
+      ? { user: userId }
+      : {
+          $or: [
+            { guestEmail: userEmail!.toLowerCase() },
+            { 'shippingAddress.email': userEmail!.toLowerCase() },
+          ],
+        };
 
-  const baseFilter = userId
-    ? { user: userId }
-    : {
-        $or: [
-          { guestEmail: userEmail!.toLowerCase() },
-          { 'shippingAddress.email': userEmail!.toLowerCase() },
-        ],
-      };
+    const customerOrders = await Order.find(baseFilter)
+      .sort({ createdAt: -1 })
+      .limit(6)
+      .populate('items.product', 'name slug images')
+      .lean();
 
-  const customerOrders = await Order.find(baseFilter)
-    .sort({ createdAt: -1 })
-    .limit(6)
-    .populate('items.product', 'name slug images')
-    .lean();
-
-  if (customerOrders.length === 0) {
-    return { kind: 'not_found', queryLabel: 'your account', toolName };
-  }
-
-  if (selectionIndex && selectionIndex >= 1 && selectionIndex <= customerOrders.length) {
-    return { kind: 'ok', order: customerOrders[selectionIndex - 1], toolName };
-  }
-
-  if (timeHint === 'yesterday') {
-    const yesterday = subDays(new Date(), 1);
-    const yDateStr = yesterday.toDateString();
-    const yOrder = customerOrders.find((o) => new Date(o.createdAt).toDateString() === yDateStr);
-    if (yOrder) return { kind: 'ok', order: yOrder, toolName };
-  }
-
-  if (timeHint === 'today') {
-    const todayStr = new Date().toDateString();
-    const tOrder = customerOrders.find((o) => new Date(o.createdAt).toDateString() === todayStr);
-    if (tOrder) return { kind: 'ok', order: tOrder, toolName };
-  }
-
-  if (customerOrders.length === 1 || timeHint === 'latest' || timeHint === 'recent') {
-    return { kind: 'ok', order: customerOrders[0], toolName };
-  }
-
-  if (preferActive) {
-    const activeOrders = customerOrders.filter((o) =>
-      ['shipped', 'processing', 'confirmed', 'pending'].includes(o.status)
-    );
-    if (activeOrders.length === 1) {
-      return { kind: 'ok', order: activeOrders[0], toolName };
+    if (customerOrders.length === 0) {
+      return { kind: 'not_found', queryLabel: 'your account', toolName };
     }
-  }
 
-  return { kind: 'multiple', orders: customerOrders, toolName };
+    if (selectionIndex && selectionIndex >= 1 && selectionIndex <= customerOrders.length) {
+      return { kind: 'ok', order: customerOrders[selectionIndex - 1], toolName };
+    }
+
+    if (timeHint === 'yesterday') {
+      const yesterday = subDays(new Date(), 1);
+      const yDateStr = yesterday.toDateString();
+      const yOrder = customerOrders.find((o) => new Date(o.createdAt).toDateString() === yDateStr);
+      if (yOrder) return { kind: 'ok', order: yOrder, toolName };
+    }
+
+    if (timeHint === 'today') {
+      const todayStr = new Date().toDateString();
+      const tOrder = customerOrders.find((o) => new Date(o.createdAt).toDateString() === todayStr);
+      if (tOrder) return { kind: 'ok', order: tOrder, toolName };
+    }
+
+    if (customerOrders.length === 1 || timeHint === 'latest' || timeHint === 'recent') {
+      return { kind: 'ok', order: customerOrders[0], toolName };
+    }
+
+    if (preferActive) {
+      const activeOrders = customerOrders.filter((o) =>
+        ['shipped', 'processing', 'confirmed', 'pending'].includes(o.status)
+      );
+      if (activeOrders.length === 1) {
+        return { kind: 'ok', order: activeOrders[0], toolName };
+      }
+    }
+
+    return { kind: 'multiple', orders: customerOrders, toolName };
+  } catch (err) {
+    console.warn('Order lookup tool failed:', err instanceof Error ? err.message : err);
+    return { kind: 'tool_error', toolName };
+  }
 }
 
 function buildOrderToolChatResult(params: {
@@ -706,6 +712,19 @@ function buildOrderToolChatResult(params: {
 }): AIProcessResult {
   const { toolResult, sources, actionsTaken, queryContext } = params;
   actionsTaken.push(`tool:${toolResult.toolName}`);
+
+  if (toolResult.kind === 'tool_error') {
+    return {
+      reply:
+        'I could not complete the order lookup right now due to a temporary connection issue. Please try again in a moment, or check your status on the [Track Order](/track-order) page.',
+      intent: 'order_tracking',
+      sources,
+      actionsTaken: [...actionsTaken, 'order_tool_unavailable'],
+      followUpSuggestions: ['Try again', 'How can I track my order?', 'Talk to support specialist'],
+      escalated: false,
+      resolved: false,
+    };
+  }
 
   if (toolResult.kind === 'need_order_or_login') {
     actionsTaken.push('awaiting_order_for_tracking');
@@ -3765,12 +3784,12 @@ STRICT RULES:
     };
   }
 
-  // Final general fallback
-  actionsTaken.push('general_unconfigured_llm');
+  // Final general fallback — concise clarification instead of repetitive greeting
+  actionsTaken.push('general_clarification_needed');
   sources.push({ type: 'faq', title: `${storeName} Assistant`, url: '/faq' });
 
   return {
-    reply: quickGeneral.reply,
+    reply: `Could you please share a little more detail about what you need help with — for example, checking an **order status** (with your order number), **product availability**, **returns/refunds**, or **shipping policies**?`,
     intent: 'unanswered_general',
     sources,
     actionsTaken,
