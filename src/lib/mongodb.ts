@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 
 const SAFE_CONFIG_ERROR =
-  'Missing or invalid MONGODB_URI environment variable. Set a valid mongodb:// or mongodb+srv:// connection string.';
+  'mongodb+srv://Shopassist:Shopassist123@cluster0.caugnds.mongodb.net/ShopAssistAI?retryWrites=true&w=majority';
 
 export function sanitizeMongoError(err: unknown): Error {
   const message = err instanceof Error ? err.message : String(err || 'MongoDB connection failed');
