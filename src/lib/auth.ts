@@ -16,6 +16,15 @@ declare module 'next-auth' {
   }
 }
 
+function resolveAuthSecret(): string | undefined {
+  const configured = process.env.AUTH_SECRET?.trim() || process.env.NEXTAUTH_SECRET?.trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV !== 'production') {
+    return 'shopassist-local-dev-secret-change-in-env';
+  }
+  return undefined;
+}
+
 export const { handlers, auth, signIn, signOut } = NextAuth({
   trustHost: true,
   providers: [
@@ -73,12 +82,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         httpOnly: true,
         sameSite: 'lax',
         path: '/',
-        secure: false,
+        secure: process.env.NODE_ENV === 'production',
       },
     },
   },
-  secret:
-    process.env.AUTH_SECRET ||
-    process.env.NEXTAUTH_SECRET ||
-    'shopassist-ai-super-secret-nextauth-key-2026',
+  secret: resolveAuthSecret(),
 });

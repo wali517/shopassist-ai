@@ -166,6 +166,19 @@ export async function GET(request: NextRequest) {
   }
 }
 
+const chatRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+
+function isRateLimited(key: string, maxRequests = 30, windowMs = 60_000): boolean {
+  const now = Date.now();
+  const entry = chatRateLimitMap.get(key);
+  if (!entry || now > entry.resetAt) {
+    chatRateLimitMap.set(key, { count: 1, resetAt: now + windowMs });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > maxRequests;
+}
+
 export async function POST(request: NextRequest) {
   try {
     const [, session, body] = await Promise.all([connectDB(), auth(), request.json()]);
@@ -173,32 +186,53 @@ export async function POST(request: NextRequest) {
       message,
       sessionId: incomingSessionId,
       orderNumberContext,
-      userEmail: clientEmail,
-      userName: clientName,
-      tabAuthenticated,
       currentProductSlug,
     } = body;
 
-    if (!message || typeof message !== 'string') {
+    if (!message || typeof message !== 'string' || !message.trim()) {
       return NextResponse.json({ success: false, error: 'Message is required' }, { status: 400 });
     }
 
-    const allowSessionUser = tabAuthenticated !== false;
-    const effectiveUserId = allowSessionUser ? session?.user?.id : undefined;
-    const effectiveSessionEmail = allowSessionUser ? session?.user?.email : undefined;
-    const effectiveSessionName = allowSessionUser ? session?.user?.name : undefined;
+    const clientIp =
+      request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      request.headers.get('x-real-ip') ||
+      'unknown';
+    const rateKey = `${clientIp}:${typeof incomingSessionId === 'string' ? incomingSessionId : 'anon'}`;
+    if (isRateLimited(rateKey)) {
+      return NextResponse.json(
+        { success: false, error: 'Too many requests. Please wait a moment before trying again.' },
+        { status: 429 }
+      );
+    }
 
-    const sessionId = incomingSessionId || `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    // Server-side Auth.js session is the sole source of truth for authenticated customer identity
+    const effectiveUserId = session?.user?.id || undefined;
+    const effectiveSessionEmail = session?.user?.email || undefined;
+    const effectiveSessionName = session?.user?.name || undefined;
+
+    let sessionId =
+      typeof incomingSessionId === 'string' && incomingSessionId.trim()
+        ? incomingSessionId.trim()
+        : `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
     let aiSession = await AISession.findOne({ sessionId });
+    if (aiSession?.user && String(aiSession.user) !== (effectiveUserId || '')) {
+      // Prevent cross-user conversation leakage
+      sessionId = `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      aiSession = null;
+    }
+
     if (!aiSession) {
       aiSession = await AISession.create({
         sessionId,
         user: effectiveUserId || undefined,
-        guestEmail: effectiveSessionEmail || clientEmail || undefined,
+        guestEmail: effectiveSessionEmail || undefined,
         messages: [],
         orderNumberContext,
       });
+    } else if (effectiveUserId && !aiSession.user) {
+      aiSession.user = effectiveUserId as unknown as typeof aiSession.user;
+      if (effectiveSessionEmail) aiSession.guestEmail = effectiveSessionEmail;
     }
 
     const history = aiSession.messages.slice(-8).map((m) => ({
@@ -209,11 +243,11 @@ export async function POST(request: NextRequest) {
     }));
 
     const result = await processAIChat({
-      message,
+      message: message.trim(),
       sessionId,
       userId: effectiveUserId,
-      userEmail: effectiveSessionEmail || (allowSessionUser ? aiSession.guestEmail : undefined) || clientEmail,
-      userName: effectiveSessionName || clientName,
+      userEmail: effectiveSessionEmail,
+      userName: effectiveSessionName,
       orderNumberContext: orderNumberContext || aiSession.orderNumberContext,
       currentProductSlug: typeof currentProductSlug === 'string' ? currentProductSlug : undefined,
       pendingOrder: aiSession.pendingOrder || null,

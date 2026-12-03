@@ -581,42 +581,27 @@ import {
   ORDER_TOOL_DEFINITIONS,
   type OrderTimeHint,
   extractOrderTimeAndSelectionHints,
+  isOrderOwnedByCustomer,
   isOrderStatusOrTrackingIntent,
+  resolveAiModelConfig,
   selectOrderToolName,
 } from '@/lib/aiIntent';
 
-export { ORDER_TOOL_DEFINITIONS, extractOrderTimeAndSelectionHints, isOrderStatusOrTrackingIntent, selectOrderToolName };
+export {
+  ORDER_TOOL_DEFINITIONS,
+  extractOrderTimeAndSelectionHints,
+  isOrderOwnedByCustomer,
+  isOrderStatusOrTrackingIntent,
+  resolveAiModelConfig,
+  selectOrderToolName,
+};
 export type { OrderTimeHint };
-
-function isOrderOwnedByCustomer(
-  order: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>,
-  userId?: string,
-  userEmail?: string
-): boolean {
-  if (!userId && !userEmail) {
-    // Guest lookup via explicit order number (without conflicting email)
-    return true;
-  }
-  const normalizedEmail = userEmail?.trim().toLowerCase();
-  const orderUserId = order.user ? String(order.user) : undefined;
-  const orderGuestEmail = order.guestEmail?.trim().toLowerCase();
-  const orderShipEmail = order.shippingAddress?.email?.trim().toLowerCase();
-
-  if (userId && orderUserId && orderUserId === userId) return true;
-  if (normalizedEmail && (orderGuestEmail === normalizedEmail || orderShipEmail === normalizedEmail)) {
-    return true;
-  }
-  // If order belongs to a different userId, deny access
-  if (userId && orderUserId && orderUserId !== userId) return false;
-  // If guest email was provided and doesn't match order's email, deny access
-  if (normalizedEmail && (orderGuestEmail || orderShipEmail)) return false;
-  return !userId;
-}
 
 type AuthorizedOrderToolResult =
   | { kind: 'ok'; order: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'multiple'; orders: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>[]; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'need_order_or_login'; toolName: 'get_order_tracking' | 'get_order_details' }
+  | { kind: 'need_verification'; orderNumber: string; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'unauthorized'; orderNumber: string; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'not_found'; queryLabel?: string; toolName: 'get_order_tracking' | 'get_order_details' };
 
@@ -635,6 +620,9 @@ async function executeAuthorizedOrderTool(params: {
     const order = await lookupOrder(orderNumber, userId, userEmail);
     if (!order) {
       return { kind: 'not_found', queryLabel: orderNumber, toolName };
+    }
+    if (!userId && !userEmail) {
+      return { kind: 'need_verification', orderNumber: order.orderNumber, toolName };
     }
     if (!isOrderOwnedByCustomer(order, userId, userEmail)) {
       return { kind: 'unauthorized', orderNumber: order.orderNumber, toolName };
@@ -716,6 +704,19 @@ function buildOrderToolChatResult(params: {
       sources,
       actionsTaken,
       followUpSuggestions: ['How can I track my order?', 'View Shipping Policy', 'Talk to support specialist'],
+      escalated: false,
+      resolved: false,
+    };
+  }
+
+  if (toolResult.kind === 'need_verification') {
+    actionsTaken.push('awaiting_email_verification_for_order');
+    return {
+      reply: `I found Order **${toolResult.orderNumber}**. For your privacy, please share the **email address** used at checkout (or sign in to your account) so I can verify ownership and show your tracking details.`,
+      intent: 'order_tracking',
+      sources,
+      actionsTaken,
+      followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
       escalated: false,
       resolved: false,
     };
@@ -2112,8 +2113,6 @@ async function placeDirectChatOrder(
   };
 }
 
-let openrouterUseFreeFallback = true;
-
 export async function processAIChat(params: {
   message: string;
   sessionId: string;
@@ -2155,6 +2154,19 @@ export async function processAIChat(params: {
   const historyList = params.history || [];
   const lastAssistant = [...historyList].reverse().find((m) => m.role === 'assistant');
   const lastActions = lastAssistant?.actionsTaken || [];
+
+  // Extract verified guest checkout email from current message or recent user messages in this session
+  const inlineEmail = extractEmailAddress(rawMsg);
+  const historyEmail = [...historyList]
+    .reverse()
+    .filter((m) => m.role === 'user')
+    .map((m) => extractEmailAddress(m.content))
+    .find(Boolean);
+  const effectiveVerifiedEmail = params.userEmail || inlineEmail || historyEmail || undefined;
+  const awaitingOrderEmailVerification =
+    lastActions.includes('awaiting_email_verification_for_order') &&
+    Boolean(inlineEmail) &&
+    Boolean(activeOrderContext);
 
   const isBareOrderCode =
     Boolean(detectedOrderNumber) &&
@@ -2290,7 +2302,8 @@ export async function processAIChat(params: {
     !isAskingHowToTrack &&
     !wantsAddressChange &&
     !wantsCancelAction &&
-    ((Boolean(detectedOrderNumber) && !isBareOrderCode) ||
+    (awaitingOrderEmailVerification ||
+      (Boolean(detectedOrderNumber) && !isBareOrderCode) ||
       (isBareOrderCode && sequenceOrderIntent === 'track') ||
       isOrderStatusOrTrackingIntent(msg, {
         hasTrackingFollowUpContext,
@@ -3139,7 +3152,7 @@ export async function processAIChat(params: {
       timeHint,
       selectionIndex,
       userId: params.userId,
-      userEmail: params.userEmail,
+      userEmail: effectiveVerifiedEmail,
       preferActive,
     });
 
@@ -3497,14 +3510,16 @@ export async function processAIChat(params: {
     const aiSettingsDoc = await StoreSettings.findOne({ key: 'global' }).select('+openaiApiKey').lean();
     configuredAiKey = aiSettingsDoc?.openaiApiKey?.trim() || '';
   }
+  let providerFailed = false;
+
   if (configuredAiKey) {
     try {
-      const isOpenRouter = configuredAiKey.startsWith('sk-or-');
+      const providerConfig = resolveAiModelConfig(configuredAiKey, process.env.OPENAI_MODEL);
       const openai = new OpenAI({
         apiKey: configuredAiKey,
-        ...(isOpenRouter
+        ...(providerConfig.isOpenRouter
           ? {
-              baseURL: 'https://openrouter.ai/api/v1',
+              baseURL: providerConfig.baseURL,
               defaultHeaders: {
                 'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000',
                 'X-Title': storeName,
@@ -3563,39 +3578,17 @@ STRICT RULES:
         { role: 'user', content: msg },
       ];
 
-      let completion;
-      const runModel = (model: string, useJsonMode: boolean, enableTools: boolean) =>
-        openai.chat.completions.create(
-          {
-            model,
-            temperature: isWebsiteRelated ? 0.25 : 0.4,
-            max_tokens: 380,
-            ...(enableTools ? { tools: ORDER_TOOL_DEFINITIONS, tool_choice: 'auto' as const } : {}),
-            ...(useJsonMode && !enableTools ? { response_format: { type: 'json_object' as const } } : {}),
-            messages: aiMessages,
-          },
-          { timeout: 5500 }
-        );
-
-      if (isOpenRouter) {
-        if (openrouterUseFreeFallback) {
-          completion = await runModel('openrouter/free', false, false);
-        } else {
-          try {
-            completion = await runModel('openai/gpt-4o-mini', true, true);
-          } catch (orErr) {
-            const errMsg = orErr instanceof Error ? orErr.message : String(orErr);
-            if (/402|credits|insufficient/i.test(errMsg)) {
-              openrouterUseFreeFallback = true;
-              completion = await runModel('openrouter/free', false, false);
-            } else {
-              throw orErr;
-            }
-          }
-        }
-      } else {
-        completion = await runModel('gpt-4o-mini', true, true);
-      }
+      const completion = await openai.chat.completions.create(
+        {
+          model: providerConfig.model,
+          temperature: isWebsiteRelated ? 0.25 : 0.4,
+          max_tokens: 450,
+          tools: ORDER_TOOL_DEFINITIONS,
+          tool_choice: 'auto',
+          messages: aiMessages,
+        },
+        { timeout: 12000 }
+      );
 
       const toolCalls = completion.choices[0]?.message?.tool_calls;
       if (Array.isArray(toolCalls) && toolCalls.length > 0) {
@@ -3614,7 +3607,7 @@ STRICT RULES:
             timeHint: parsedArgs.timeHint,
             selectionIndex: parsedArgs.selectionIndex,
             userId: params.userId,
-            userEmail: params.userEmail,
+            userEmail: effectiveVerifiedEmail,
           });
           return buildOrderToolChatResult({
             toolResult,
@@ -3729,7 +3722,8 @@ STRICT RULES:
         };
       }
     } catch (err) {
-      console.warn('AI API fallback triggered:', err instanceof Error ? err.message : err);
+      providerFailed = true;
+      console.error('AI provider error:', err instanceof Error ? err.message : 'Unknown provider error');
     }
   }
 
@@ -3762,6 +3756,19 @@ STRICT RULES:
       followUpSuggestions: liveCtx.dynamicFollowUps,
       escalated: false,
       resolved: true,
+    };
+  }
+
+  if (providerFailed) {
+    actionsTaken.push('ai_provider_error');
+    return {
+      reply: `I couldn't connect to the AI support service right now. Please try again in a moment, or ask about a specific product or order number.`,
+      intent: 'provider_error',
+      sources: [{ type: 'faq', title: `${storeName} Assistant`, url: '/faq' }],
+      actionsTaken,
+      followUpSuggestions: liveCtx.dynamicFollowUps,
+      escalated: false,
+      resolved: false,
     };
   }
 

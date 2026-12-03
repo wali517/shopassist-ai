@@ -147,3 +147,60 @@ export function selectOrderToolName(message: string): 'get_order_details' | 'get
   }
   return 'get_order_tracking';
 }
+
+export function resolveAiModelConfig(
+  apiKey: string,
+  envModel?: string
+): {
+  isOpenRouter: boolean;
+  model: string;
+  baseURL?: string;
+} {
+  const isOpenRouter = apiKey.startsWith('sk-or-');
+  const trimmedModel = envModel?.trim();
+  const model = trimmedModel
+    ? isOpenRouter && !trimmedModel.includes('/')
+      ? `openai/${trimmedModel}`
+      : trimmedModel
+    : isOpenRouter
+      ? 'openai/gpt-4o-mini'
+      : 'gpt-4o-mini';
+
+  return {
+    isOpenRouter,
+    model,
+    ...(isOpenRouter ? { baseURL: 'https://openrouter.ai/api/v1' } : {}),
+  };
+}
+
+export function isOrderOwnedByCustomer(
+  order: {
+    user?: unknown;
+    guestEmail?: string | null;
+    shippingAddress?: { email?: string | null } | null;
+  },
+  userId?: string,
+  verifiedEmail?: string
+): boolean {
+  if (!userId && !verifiedEmail) {
+    return false;
+  }
+
+  const normalizedEmail = verifiedEmail?.trim().toLowerCase();
+  const orderUserId = order.user ? String(order.user) : undefined;
+  const orderGuestEmail = order.guestEmail?.trim().toLowerCase();
+  const orderShipEmail = order.shippingAddress?.email?.trim().toLowerCase();
+
+  if (userId && orderUserId && orderUserId === userId) {
+    return true;
+  }
+  if (normalizedEmail && (orderGuestEmail === normalizedEmail || orderShipEmail === normalizedEmail)) {
+    // If order belongs to a different signed-in userId, deny unless no userId conflict
+    if (userId && orderUserId && orderUserId !== userId) {
+      return false;
+    }
+    return true;
+  }
+
+  return false;
+}

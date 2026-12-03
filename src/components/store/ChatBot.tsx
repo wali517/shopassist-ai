@@ -20,7 +20,6 @@ import SafeImage from '@/components/ui/SafeImage';
 import FormattedMessage from '@/components/ui/FormattedMessage';
 import { useStoreData } from '@/components/providers/Providers';
 import { notifyStoreSync } from '@/lib/sync';
-import { getTabSession } from '@/lib/tabAuth';
 import type { AIOrderSummary, AIProductCard, AIReturnSummary, AISource } from '@/lib/ai';
 
 interface ChatItem {
@@ -33,6 +32,7 @@ interface ChatItem {
   suggestedProducts?: AIProductCard[];
   ticketNumber?: string;
   followUpSuggestions?: string[];
+  retryPrompt?: string;
   timestamp: string;
 }
 
@@ -83,44 +83,64 @@ export default function ChatBot() {
   }, [storefront, defaultGreeting, quickActions, messages.length]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inFlightRef = useRef(false);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, loading, isOpen]);
 
-  const sendMessage = async (textToSend?: string) => {
+  const sendMessage = async (textToSend?: string, options?: { isRetry?: boolean }) => {
     const text = (textToSend ?? input).trim();
-    if (!text || loading) return;
+    if (!text || loading || inFlightRef.current) return;
 
+    inFlightRef.current = true;
     const activeSessionId = sessionId === 'chat_initial' ? createClientId('chat') : sessionId;
     if (sessionId === 'chat_initial') setSessionId(activeSessionId);
 
-    const userMsg: ChatItem = {
-      id: createClientId('u'),
-      role: 'user',
-      content: text,
-      timestamp: currentClockLabel(),
-    };
-
-    setMessages((prev) => [...prev, userMsg]);
-    if (!textToSend) setInput('');
+    if (!options?.isRetry) {
+      const userMsg: ChatItem = {
+        id: createClientId('u'),
+        role: 'user',
+        content: text,
+        timestamp: currentClockLabel(),
+      };
+      setMessages((prev) => [...prev, userMsg]);
+      if (!textToSend) setInput('');
+    }
     setLoading(true);
 
     try {
-      const tabUser = getTabSession();
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text,
           sessionId: activeSessionId,
-          tabAuthenticated: Boolean(tabUser),
-          userEmail: tabUser?.email,
-          userName: tabUser?.name,
           currentProductSlug,
         }),
       });
-      const json = await res.json();
+
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        const errText =
+          typeof json.error === 'string' && json.error.trim()
+            ? json.error
+            : res.status === 429
+              ? 'Too many requests. Please wait a moment before trying again.'
+              : "I couldn't connect to the support service. Please try again.";
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: createClientId('err'),
+            role: 'assistant',
+            content: errText,
+            retryPrompt: text,
+            timestamp: currentClockLabel(),
+          },
+        ]);
+        return;
+      }
+
       if (json.sessionId) setSessionId(json.sessionId);
       if (json.ticketNumber) notifyStoreSync('tickets');
       if (json.returnData) notifyStoreSync('returns');
@@ -142,6 +162,7 @@ export default function ChatBot() {
         suggestedProducts: json.suggestedProducts,
         ticketNumber: json.ticketNumber,
         followUpSuggestions: json.followUpSuggestions,
+        retryPrompt: json.intent === 'provider_error' ? text : undefined,
         timestamp: currentClockLabel(),
       };
       setMessages((prev) => [...prev, botMsg]);
@@ -151,11 +172,13 @@ export default function ChatBot() {
         {
           id: createClientId('err'),
           role: 'assistant',
-          content: 'Connection issue reaching ShopAssist AI. Please try again.',
+          content: "I couldn't connect to the support service. Please try again.",
+          retryPrompt: text,
           timestamp: currentClockLabel(),
         },
       ]);
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -454,6 +477,18 @@ export default function ChatBot() {
                     </div>
                   )}
                 </div>
+
+                {/* Retry Button on Connection / Provider Error */}
+                {m.role === 'assistant' && m.retryPrompt && (
+                  <button
+                    type="button"
+                    onClick={() => sendMessage(m.retryPrompt, { isRetry: true })}
+                    disabled={loading}
+                    className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border border-black text-black hover:bg-black hover:text-white transition-colors disabled:opacity-40"
+                  >
+                    <RotateCcw size={11} /> Retry
+                  </button>
+                )}
 
                 {/* Follow-up Suggestion Pills */}
                 {m.role === 'assistant' && m.followUpSuggestions && m.followUpSuggestions.length > 0 && (
