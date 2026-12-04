@@ -173,6 +173,8 @@ export async function POST(request: NextRequest) {
       message,
       sessionId: incomingSessionId,
       orderNumberContext,
+      userEmail: clientEmail,
+      userName: clientName,
       tabAuthenticated,
       currentProductSlug,
     } = body;
@@ -181,43 +183,22 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Message is required' }, { status: 400 });
     }
 
-    const isCustomerSession =
-      tabAuthenticated !== false &&
-      Boolean(session?.user?.id) &&
-      session?.user?.role !== 'admin';
-    const effectiveUserId = isCustomerSession ? session?.user?.id : undefined;
-    const effectiveSessionEmail = isCustomerSession ? (session?.user?.email || undefined) : undefined;
-    const effectiveSessionName = isCustomerSession ? (session?.user?.name || undefined) : undefined;
+    const allowSessionUser = tabAuthenticated !== false;
+    const effectiveUserId = allowSessionUser ? session?.user?.id : undefined;
+    const effectiveSessionEmail = allowSessionUser ? session?.user?.email : undefined;
+    const effectiveSessionName = allowSessionUser ? session?.user?.name : undefined;
 
-    let sessionId =
-      typeof incomingSessionId === 'string' && incomingSessionId.trim()
-        ? incomingSessionId.trim()
-        : `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const sessionId = incomingSessionId || `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
     let aiSession = await AISession.findOne({ sessionId });
-    if (aiSession?.user && (!effectiveUserId || String(aiSession.user) !== effectiveUserId)) {
-      // Prevent cross-customer conversation leakage by isolating into a fresh session
-      sessionId = `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      aiSession = null;
-    }
-
     if (!aiSession) {
       aiSession = await AISession.create({
         sessionId,
         user: effectiveUserId || undefined,
-        guestEmail: effectiveSessionEmail || undefined,
+        guestEmail: effectiveSessionEmail || clientEmail || undefined,
         messages: [],
         orderNumberContext,
       });
-    } else if (effectiveUserId && !aiSession.user) {
-      const sessionEmailLower = effectiveSessionEmail?.toLowerCase();
-      const guestEmailLower = aiSession.guestEmail?.toLowerCase();
-      if (!guestEmailLower || (sessionEmailLower && guestEmailLower === sessionEmailLower)) {
-        aiSession.set('user', effectiveUserId);
-        if (effectiveSessionEmail && !aiSession.guestEmail) {
-          aiSession.guestEmail = effectiveSessionEmail;
-        }
-      }
     }
 
     const history = aiSession.messages.slice(-8).map((m) => ({
@@ -231,8 +212,8 @@ export async function POST(request: NextRequest) {
       message,
       sessionId,
       userId: effectiveUserId,
-      userEmail: effectiveSessionEmail,
-      userName: effectiveSessionName,
+      userEmail: effectiveSessionEmail || (allowSessionUser ? aiSession.guestEmail : undefined) || clientEmail,
+      userName: effectiveSessionName || clientName,
       orderNumberContext: orderNumberContext || aiSession.orderNumberContext,
       currentProductSlug: typeof currentProductSlug === 'string' ? currentProductSlug : undefined,
       pendingOrder: aiSession.pendingOrder || null,

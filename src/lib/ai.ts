@@ -927,7 +927,7 @@ function searchCatalogProducts(
     );
   const isFollowUpPronoun =
     !hasExplicitSearchIntent &&
-    /\b(it|its|their|them|these|those|this product|this item|this one|this suit|this outfit|that product|that item|that one|that outfit|first one)\b/i.test(
+    /\b(it|this product|this item|this one|this suit|this outfit|that product|that item|that one|that outfit|first one)\b/i.test(
       qWithoutStoreRefs
     );
   if (isFollowUpPronoun && history && history.length > 0) {
@@ -2358,7 +2358,7 @@ export async function processAIChat(params: {
     storeActionTerms.test(lower) ||
     catalogQueryPhrasing.test(lower) ||
     nonCatalogRetailTerms.test(lower) ||
-    (/\b(it|its|their|them|these|those|this|this product|that|first one|second one)\b/i.test(lower) &&
+    (/\b(it|this|this product|that|first one|second one)\b/i.test(lower) &&
       /\b(price|cost|size|sizes|color|colors|stock|available|availability|material|detail|more)\b/i.test(lower) &&
       Boolean(activePageProduct || resolveReferencedProductFromHistory(liveCtx.products, params.history)));
 
