@@ -583,40 +583,23 @@ import {
   extractOrderTimeAndSelectionHints,
   isOrderStatusOrTrackingIntent,
   selectOrderToolName,
+  verifyOrderOwnership,
 } from '@/lib/aiIntent';
 
-export { ORDER_TOOL_DEFINITIONS, extractOrderTimeAndSelectionHints, isOrderStatusOrTrackingIntent, selectOrderToolName };
+export {
+  ORDER_TOOL_DEFINITIONS,
+  extractOrderTimeAndSelectionHints,
+  isOrderStatusOrTrackingIntent,
+  selectOrderToolName,
+  verifyOrderOwnership,
+};
 export type { OrderTimeHint };
-
-function isOrderOwnedByCustomer(
-  order: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>,
-  userId?: string,
-  userEmail?: string
-): boolean {
-  if (!userId && !userEmail) {
-    // Guest lookup via explicit order number (without conflicting email)
-    return true;
-  }
-  const normalizedEmail = userEmail?.trim().toLowerCase();
-  const orderUserId = order.user ? String(order.user) : undefined;
-  const orderGuestEmail = order.guestEmail?.trim().toLowerCase();
-  const orderShipEmail = order.shippingAddress?.email?.trim().toLowerCase();
-
-  if (userId && orderUserId && orderUserId === userId) return true;
-  if (normalizedEmail && (orderGuestEmail === normalizedEmail || orderShipEmail === normalizedEmail)) {
-    return true;
-  }
-  // If order belongs to a different userId, deny access
-  if (userId && orderUserId && orderUserId !== userId) return false;
-  // If guest email was provided and doesn't match order's email, deny access
-  if (normalizedEmail && (orderGuestEmail || orderShipEmail)) return false;
-  return !userId;
-}
 
 type AuthorizedOrderToolResult =
   | { kind: 'ok'; order: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'multiple'; orders: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>[]; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'need_order_or_login'; toolName: 'get_order_tracking' | 'get_order_details' }
+  | { kind: 'verify_email'; orderNumber: string; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'unauthorized'; orderNumber: string; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'not_found'; queryLabel?: string; toolName: 'get_order_tracking' | 'get_order_details' };
 
@@ -627,33 +610,47 @@ async function executeAuthorizedOrderTool(params: {
   selectionIndex?: number;
   userId?: string;
   userEmail?: string;
+  guestVerificationEmail?: string;
   preferActive?: boolean;
 }): Promise<AuthorizedOrderToolResult> {
-  const { toolName, orderNumber, timeHint, selectionIndex, userId, userEmail, preferActive } = params;
+  const { toolName, orderNumber, timeHint, selectionIndex, userId, userEmail, guestVerificationEmail, preferActive } =
+    params;
 
   if (orderNumber) {
     const order = await lookupOrder(orderNumber, userId, userEmail);
     if (!order) {
       return { kind: 'not_found', queryLabel: orderNumber, toolName };
     }
-    if (!isOrderOwnedByCustomer(order, userId, userEmail)) {
+    const access = verifyOrderOwnership({
+      orderUserId: order.user ? String(order.user) : null,
+      orderGuestEmail: order.guestEmail,
+      orderShippingEmail: order.shippingAddress?.email,
+      sessionUserId: userId,
+      sessionEmail: userEmail,
+      guestVerificationEmail,
+    });
+    if (access === 'verify_email') {
+      return { kind: 'verify_email', orderNumber: order.orderNumber, toolName };
+    }
+    if (access === 'unauthorized') {
       return { kind: 'unauthorized', orderNumber: order.orderNumber, toolName };
     }
     return { kind: 'ok', order, toolName };
   }
 
-  if (!userId && !userEmail) {
+  if (!userId) {
     return { kind: 'need_order_or_login', toolName };
   }
 
-  const baseFilter = userId
-    ? { user: userId }
-    : {
+  const baseFilter = userEmail
+    ? {
         $or: [
-          { guestEmail: userEmail!.toLowerCase() },
-          { 'shippingAddress.email': userEmail!.toLowerCase() },
+          { user: userId },
+          { guestEmail: userEmail.toLowerCase() },
+          { 'shippingAddress.email': userEmail.toLowerCase() },
         ],
-      };
+      }
+    : { user: userId };
 
   const customerOrders = await Order.find(baseFilter)
     .sort({ createdAt: -1 })
@@ -716,6 +713,19 @@ function buildOrderToolChatResult(params: {
       sources,
       actionsTaken,
       followUpSuggestions: ['How can I track my order?', 'View Shipping Policy', 'Talk to support specialist'],
+      escalated: false,
+      resolved: false,
+    };
+  }
+
+  if (toolResult.kind === 'verify_email') {
+    actionsTaken.push('awaiting_order_for_tracking');
+    return {
+      reply: `To protect your privacy, please share the **email address** used when placing Order **${toolResult.orderNumber}** (or [sign in](/auth/login) to your account) so I can show its tracking and status details.`,
+      intent: 'order_tracking',
+      sources,
+      actionsTaken,
+      followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
       escalated: false,
       resolved: false,
     };
@@ -863,11 +873,11 @@ function toProductCard(p: LiveProductRecord): AIProductCard {
   };
 }
 
-function resolveReferencedProductFromHistory(
+function resolveReferencedProductsFromHistory(
   products: LiveProductRecord[],
   history?: ChatHistoryItem[]
-): LiveProductRecord | null {
-  if (!history || history.length === 0) return null;
+): LiveProductRecord[] {
+  if (!history || history.length === 0) return [];
   for (let i = history.length - 1; i >= 0; i--) {
     const item = history[i];
     const acts = item.actionsTaken || [];
@@ -879,14 +889,28 @@ function resolveReferencedProductFromHistory(
     ) {
       continue;
     }
-    const contentLower = item.content.toLowerCase();
-    for (const p of products) {
-      if (contentLower.includes(p.name.toLowerCase()) || contentLower.includes(p.sku.toLowerCase())) {
-        return p;
-      }
+    const slugAction = acts.find((a) => a.startsWith('suggested_slugs:'));
+    if (slugAction) {
+      const slugs = slugAction.replace('suggested_slugs:', '').split(',').filter(Boolean);
+      const matched = slugs
+        .map((s) => products.find((p) => p.slug === s))
+        .filter((p): p is LiveProductRecord => Boolean(p));
+      if (matched.length > 0) return matched;
     }
+    const contentLower = item.content.toLowerCase();
+    const textMatches = products.filter(
+      (p) => contentLower.includes(p.name.toLowerCase()) || contentLower.includes(p.sku.toLowerCase())
+    );
+    if (textMatches.length > 0) return textMatches;
   }
-  return null;
+  return [];
+}
+
+function resolveReferencedProductFromHistory(
+  products: LiveProductRecord[],
+  history?: ChatHistoryItem[]
+): LiveProductRecord | null {
+  return resolveReferencedProductsFromHistory(products, history)[0] || null;
 }
 
 function searchCatalogProducts(
@@ -2358,7 +2382,7 @@ export async function processAIChat(params: {
     storeActionTerms.test(lower) ||
     catalogQueryPhrasing.test(lower) ||
     nonCatalogRetailTerms.test(lower) ||
-    (/\b(it|this|this product|that|first one|second one)\b/i.test(lower) &&
+    (/\b(it|this|this product|that|their|them|these|those|the product|the item|same product|first one|second one)\b/i.test(lower) &&
       /\b(price|cost|size|sizes|color|colors|stock|available|availability|material|detail|more)\b/i.test(lower) &&
       Boolean(activePageProduct || resolveReferencedProductFromHistory(liveCtx.products, params.history)));
 
@@ -3133,6 +3157,15 @@ export async function processAIChat(params: {
       lower
     );
     const { timeHint, selectionIndex } = extractOrderTimeAndSelectionHints(msg);
+    const guestVerificationEmail =
+      extractEmailAddress(rawMsg) ||
+      [...(params.history || [])]
+        .reverse()
+        .filter((h) => h.role === 'user')
+        .map((h) => extractEmailAddress(h.content))
+        .find(Boolean) ||
+      undefined;
+
     const toolResult = await executeAuthorizedOrderTool({
       toolName: selectOrderToolName(msg),
       orderNumber: activeOrderContext,
@@ -3140,6 +3173,7 @@ export async function processAIChat(params: {
       selectionIndex,
       userId: params.userId,
       userEmail: params.userEmail,
+      guestVerificationEmail,
       preferActive,
     });
 
@@ -3184,7 +3218,45 @@ export async function processAIChat(params: {
   const wantsPaymentInfo = /\b(payment|pay|stripe|credit card|debit card|visa|mastercard|cod|cash on delivery)\b/i.test(lower);
   const wantsPromoInfo = /\b(coupon|promo ?code|voucher|discount code|welcome10)\b/i.test(lower);
 
-  // A. Direct follow-up about a previously shown/mentioned product ("what sizes does it come in?")
+  // A. Direct follow-up about previously shown/mentioned product(s) ("what sizes does it come in?" / "what is their price?")
+  const pluralHistoryProds =
+    /\b(their|them|these|those)\b/i.test(lower) &&
+    /\b(price|cost|size|sizes|color|colors|stock|available|availability)\b/i.test(lower)
+      ? resolveReferencedProductsFromHistory(liveCtx.products, params.history)
+      : [];
+
+  if (
+    pluralHistoryProds.length > 1 &&
+    !isAskingReturnPolicy &&
+    !wantsHuman &&
+    !wantsAddressChange &&
+    !wantsShippingInfo &&
+    !wantsPaymentInfo &&
+    !wantsPromoInfo
+  ) {
+    const cards = pluralHistoryProds.slice(0, 4).map(toProductCard);
+    const priceLines = pluralHistoryProds
+      .slice(0, 4)
+      .map((p) => {
+        const was = p.comparePrice && p.comparePrice > p.price ? ` (was $${p.comparePrice.toLocaleString()})` : '';
+        return `• **${p.name}** — **$${p.price.toLocaleString()}**${was}`;
+      })
+      .join('\n');
+    actionsTaken.push(`product_followup:count=${cards.length}`);
+    actionsTaken.push(`suggested_slugs:${cards.map((c) => c.slug).join(',')}`);
+    sources.push({ type: 'product', title: `${storeName} Product Catalog`, url: '/products' });
+    return {
+      reply: `Here are the live prices for those items from **${storeName}**:\n\n${priceLines}`,
+      intent: 'product_recommendation',
+      sources,
+      actionsTaken,
+      suggestedProducts: cards,
+      followUpSuggestions: liveCtx.dynamicFollowUps,
+      escalated: false,
+      resolved: true,
+    };
+  }
+
   if (
     catalogResult.exactFollowUpMatch &&
     !isAskingReturnPolicy &&
@@ -3196,6 +3268,7 @@ export async function processAIChat(params: {
   ) {
     const p = catalogResult.exactFollowUpMatch;
     actionsTaken.push(`product_followup:${p.sku}`);
+    actionsTaken.push(`suggested_slugs:${p.slug}`);
     sources.push({ type: 'product', title: p.name, url: `/products/${p.slug}` });
     return {
       reply: formatProductDetailsAnswer(p),
@@ -3409,6 +3482,9 @@ export async function processAIChat(params: {
   if (catalogResult.matches.length > 0) {
     const cards = catalogResult.matches.map(toProductCard);
     actionsTaken.push(`recommend_products:count=${cards.length}`);
+    if (cards.length > 0) {
+      actionsTaken.push(`suggested_slugs:${cards.map((c) => c.slug).join(',')}`);
+    }
     sources.push({ type: 'product', title: `${storeName} Product Catalog`, url: '/products' });
 
     if (asksSpecificDetails && catalogResult.matches.length === 1) {
@@ -3675,6 +3751,7 @@ STRICT RULES:
         const cards = matchedList.map(toProductCard);
         if (cards.length > 0) {
           actionsTaken.push(`recommend_products:count=${cards.length}`);
+          actionsTaken.push(`suggested_slugs:${cards.map((c) => c.slug).join(',')}`);
           sources.push({ type: 'product', title: `${storeName} Product Catalog`, url: '/products' });
         }
 

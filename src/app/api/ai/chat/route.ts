@@ -173,8 +173,6 @@ export async function POST(request: NextRequest) {
       message,
       sessionId: incomingSessionId,
       orderNumberContext,
-      userEmail: clientEmail,
-      userName: clientName,
       tabAuthenticated,
       currentProductSlug,
     } = body;
@@ -191,11 +189,33 @@ export async function POST(request: NextRequest) {
     const sessionId = incomingSessionId || `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
     let aiSession = await AISession.findOne({ sessionId });
-    if (!aiSession) {
+    if (aiSession) {
+      if (aiSession.user && (!effectiveUserId || String(aiSession.user) !== String(effectiveUserId))) {
+        return NextResponse.json(
+          { success: false, error: 'Unauthorized access to conversation session' },
+          { status: 403 }
+        );
+      }
+      if (!aiSession.user && effectiveUserId) {
+        if (
+          !aiSession.guestEmail ||
+          !effectiveSessionEmail ||
+          aiSession.guestEmail.toLowerCase() === effectiveSessionEmail.toLowerCase()
+        ) {
+          aiSession.user = effectiveUserId as unknown as typeof aiSession.user;
+          if (effectiveSessionEmail) aiSession.guestEmail = effectiveSessionEmail;
+        } else {
+          return NextResponse.json(
+            { success: false, error: 'Unauthorized access to conversation session' },
+            { status: 403 }
+          );
+        }
+      }
+    } else {
       aiSession = await AISession.create({
         sessionId,
         user: effectiveUserId || undefined,
-        guestEmail: effectiveSessionEmail || clientEmail || undefined,
+        guestEmail: effectiveSessionEmail || undefined,
         messages: [],
         orderNumberContext,
       });
@@ -211,9 +231,9 @@ export async function POST(request: NextRequest) {
     const result = await processAIChat({
       message,
       sessionId,
-      userId: effectiveUserId,
-      userEmail: effectiveSessionEmail || (allowSessionUser ? aiSession.guestEmail : undefined) || clientEmail,
-      userName: effectiveSessionName || clientName,
+      userId: effectiveUserId || undefined,
+      userEmail: effectiveSessionEmail || undefined,
+      userName: effectiveSessionName || undefined,
       orderNumberContext: orderNumberContext || aiSession.orderNumberContext,
       currentProductSlug: typeof currentProductSlug === 'string' ? currentProductSlug : undefined,
       pendingOrder: aiSession.pendingOrder || null,
@@ -288,10 +308,17 @@ export async function POST(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
-    await connectDB();
-    const { sessionId, satisfactionRating, resolved } = await request.json();
+    const [, session, { sessionId, satisfactionRating, resolved }] = await Promise.all([
+      connectDB(),
+      auth(),
+      request.json(),
+    ]);
     if (!sessionId) {
       return NextResponse.json({ success: false, error: 'sessionId is required' }, { status: 400 });
+    }
+    const existing = await AISession.findOne({ sessionId }).select('user').lean();
+    if (existing?.user && (!session?.user?.id || String(existing.user) !== String(session.user.id))) {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 403 });
     }
     const updated = await AISession.findOneAndUpdate(
       { sessionId },

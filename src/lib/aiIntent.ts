@@ -97,12 +97,13 @@ export function isOrderStatusOrTrackingIntent(
     return false;
   }
 
-  // Contextual follow-up (e.g. AI asked "Which order would you like me to look up?" -> "The one I placed yesterday.")
+  // Contextual follow-up (e.g. AI asked "Which order would you like me to look up?" -> "The one I placed yesterday." or verification email)
   if (context?.hasTrackingFollowUpContext) {
     if (
       /\b(yesterday|today|recent|latest|last|first|second|third|placed|ordered|that one|this one|check it|kal|aaj|pehla|aakhri)\b/i.test(
         lower
-      )
+      ) ||
+      /[^\s@]+@[^\s@]+\.[^\s@]+/.test(lower)
     ) {
       return true;
     }
@@ -146,4 +147,35 @@ export function selectOrderToolName(message: string): 'get_order_details' | 'get
     return 'get_order_details';
   }
   return 'get_order_tracking';
+}
+
+export function verifyOrderOwnership(params: {
+  orderUserId?: string | null;
+  orderGuestEmail?: string | null;
+  orderShippingEmail?: string | null;
+  sessionUserId?: string | null;
+  sessionEmail?: string | null;
+  guestVerificationEmail?: string | null;
+}): 'authorized' | 'verify_email' | 'unauthorized' {
+  const orderUid = params.orderUserId ? String(params.orderUserId) : undefined;
+  const guestEmail = params.orderGuestEmail?.trim().toLowerCase() || undefined;
+  const shipEmail = params.orderShippingEmail?.trim().toLowerCase() || undefined;
+  const sUid = params.sessionUserId ? String(params.sessionUserId) : undefined;
+  const sEmail = params.sessionEmail?.trim().toLowerCase() || undefined;
+  const vEmail = params.guestVerificationEmail?.trim().toLowerCase() || undefined;
+
+  if (sUid) {
+    if (orderUid && orderUid === sUid) return 'authorized';
+    if (orderUid && orderUid !== sUid) return 'unauthorized';
+    if (sEmail && (guestEmail === sEmail || shipEmail === sEmail)) return 'authorized';
+    return 'unauthorized';
+  }
+
+  // Unauthenticated guest: require email verification matching the order's email (same as /api/orders/track)
+  if (!guestEmail && !shipEmail) {
+    return orderUid ? 'unauthorized' : 'authorized';
+  }
+  if (!vEmail) return 'verify_email';
+  if (vEmail === guestEmail || vEmail === shipEmail) return 'authorized';
+  return 'unauthorized';
 }

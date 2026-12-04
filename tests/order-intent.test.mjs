@@ -5,6 +5,7 @@ import {
   extractOrderTimeAndSelectionHints,
   isOrderStatusOrTrackingIntent,
   selectOrderToolName,
+  verifyOrderOwnership,
 } from '../src/lib/aiIntent.ts';
 
 const ORDER_TRACKING_PHRASINGS = [
@@ -91,4 +92,53 @@ test('defines OpenAI tools get_order_details and get_order_tracking', () => {
   );
   assert.ok(toolNames.includes('get_order_details'));
   assert.ok(toolNames.includes('get_order_tracking'));
+});
+
+test('enforces strict order ownership for authenticated users and email verification for guests', () => {
+  assert.equal(
+    verifyOrderOwnership({
+      orderUserId: 'user_a',
+      orderGuestEmail: 'a@example.com',
+      sessionUserId: 'user_a',
+      sessionEmail: 'a@example.com',
+    }),
+    'authorized'
+  );
+  assert.equal(
+    verifyOrderOwnership({
+      orderUserId: 'user_a',
+      orderGuestEmail: 'a@example.com',
+      sessionUserId: 'user_b',
+      sessionEmail: 'b@example.com',
+    }),
+    'unauthorized'
+  );
+  assert.equal(
+    verifyOrderOwnership({
+      orderGuestEmail: 'guest@example.com',
+      sessionUserId: null,
+      guestVerificationEmail: null,
+    }),
+    'verify_email'
+  );
+  assert.equal(
+    verifyOrderOwnership({
+      orderGuestEmail: 'guest@example.com',
+      sessionUserId: null,
+      guestVerificationEmail: 'wrong@example.com',
+    }),
+    'unauthorized'
+  );
+  assert.equal(
+    verifyOrderOwnership({
+      orderGuestEmail: 'guest@example.com',
+      sessionUserId: null,
+      guestVerificationEmail: 'guest@example.com',
+    }),
+    'authorized'
+  );
+  assert.equal(
+    isOrderStatusOrTrackingIntent('guest@example.com', { hasTrackingFollowUpContext: true }),
+    true
+  );
 });
