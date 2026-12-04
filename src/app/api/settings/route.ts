@@ -16,29 +16,21 @@ export async function GET(request: NextRequest) {
     await connectDB();
     await ensureSeeded();
 
-    let settings = await StoreSettings.findOne({ key: 'global' })
-      .select('+stripeSecretKey +smtpPass')
-      .lean();
+    let settings = await StoreSettings.findOne({ key: 'global' }).select('+stripeSecretKey').lean();
     if (!settings) {
       await StoreSettings.create({ key: 'global' });
-      settings = await StoreSettings.findOne({ key: 'global' })
-        .select('+stripeSecretKey +smtpPass')
-        .lean();
+      settings = await StoreSettings.findOne({ key: 'global' }).select('+stripeSecretKey').lean();
     }
 
     const smtpStatus = await resolveSmtpConfig();
     const hasDbStripeSecret = Boolean(settings?.stripeSecretKey?.trim());
-    const hasDbSmtpPass = Boolean(settings?.smtpPass?.trim());
-    const safeSettings = settings
-      ? { ...settings, stripeSecretKey: undefined, smtpPass: undefined }
-      : {};
+    const safeSettings = settings ? { ...settings, stripeSecretKey: undefined } : {};
 
     return NextResponse.json({
       success: true,
       data: {
         ...safeSettings,
         smtpConfigured: smtpStatus.isReady,
-        smtpPassConfigured: hasDbSmtpPass,
         effectiveSmtpUser: smtpStatus.smtpUser,
         envEmailPassConfigured: Boolean(process.env.EMAIL_PASS?.trim()),
         stripeSecretConfigured: Boolean(process.env.STRIPE_SECRET_KEY || hasDbStripeSecret),
@@ -121,7 +113,6 @@ export async function PUT(request: NextRequest) {
       key,
       stripeSecretConfigured,
       smtpConfigured,
-      smtpPassConfigured,
       effectiveSmtpUser,
       envEmailPassConfigured,
       ...allowedFields
@@ -130,32 +121,8 @@ export async function PUT(request: NextRequest) {
     void key;
     void stripeSecretConfigured;
     void smtpConfigured;
-    void smtpPassConfigured;
     void effectiveSmtpUser;
     void envEmailPassConfigured;
-
-    if (allowedFields.smtpPort !== undefined) {
-      const portNum = Number(allowedFields.smtpPort);
-      if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
-        return NextResponse.json({ success: false, error: 'SMTP port must be between 1 and 65535' }, { status: 400 });
-      }
-      allowedFields.smtpPort = portNum;
-    }
-    if (typeof allowedFields.smtpUser === 'string' && allowedFields.smtpUser.trim()) {
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(allowedFields.smtpUser.trim())) {
-        return NextResponse.json({ success: false, error: 'SMTP user must be a valid email address' }, { status: 400 });
-      }
-      allowedFields.smtpUser = allowedFields.smtpUser.trim();
-    }
-    if (typeof allowedFields.smtpFrom === 'string' && allowedFields.smtpFrom.trim()) {
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(allowedFields.smtpFrom.trim())) {
-        return NextResponse.json({ success: false, error: 'Sender/Reply-To address must be a valid email address' }, { status: 400 });
-      }
-      allowedFields.smtpFrom = allowedFields.smtpFrom.trim();
-    }
-    if (typeof allowedFields.smtpPass !== 'string' || !allowedFields.smtpPass.trim()) {
-      delete allowedFields.smtpPass;
-    }
 
     const updated = await StoreSettings.findOneAndUpdate(
       { key: 'global' },
@@ -163,8 +130,7 @@ export async function PUT(request: NextRequest) {
       { upsert: true, new: true }
     ).lean();
 
-    const safeUpdated = updated ? { ...updated, stripeSecretKey: undefined, smtpPass: undefined } : updated;
-    return NextResponse.json({ success: true, data: safeUpdated });
+    return NextResponse.json({ success: true, data: updated });
   } catch (error) {
     console.error('PUT /api/settings error:', error);
     return NextResponse.json({ success: false, error: 'Failed to save settings' }, { status: 500 });
