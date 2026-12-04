@@ -72,6 +72,7 @@ export interface AIProcessResult {
   ticketNumber?: string;
   followUpSuggestions?: string[];
   pendingOrder?: IPendingOrderDraft | null;
+  verifiedGuestEmail?: string;
   escalated: boolean;
   resolved: boolean;
 }
@@ -579,44 +580,29 @@ async function lookupOrder(
 
 import {
   ORDER_TOOL_DEFINITIONS,
+  STORE_TOOL_DEFINITIONS,
   type OrderTimeHint,
+  checkOrderOwnership,
   extractOrderTimeAndSelectionHints,
   isOrderStatusOrTrackingIntent,
   selectOrderToolName,
 } from '@/lib/aiIntent';
 
-export { ORDER_TOOL_DEFINITIONS, extractOrderTimeAndSelectionHints, isOrderStatusOrTrackingIntent, selectOrderToolName };
+export {
+  ORDER_TOOL_DEFINITIONS,
+  STORE_TOOL_DEFINITIONS,
+  checkOrderOwnership,
+  extractOrderTimeAndSelectionHints,
+  isOrderStatusOrTrackingIntent,
+  selectOrderToolName,
+};
 export type { OrderTimeHint };
 
-function isOrderOwnedByCustomer(
-  order: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>,
-  userId?: string,
-  userEmail?: string
-): boolean {
-  if (!userId && !userEmail) {
-    // Guest lookup via explicit order number (without conflicting email)
-    return true;
-  }
-  const normalizedEmail = userEmail?.trim().toLowerCase();
-  const orderUserId = order.user ? String(order.user) : undefined;
-  const orderGuestEmail = order.guestEmail?.trim().toLowerCase();
-  const orderShipEmail = order.shippingAddress?.email?.trim().toLowerCase();
-
-  if (userId && orderUserId && orderUserId === userId) return true;
-  if (normalizedEmail && (orderGuestEmail === normalizedEmail || orderShipEmail === normalizedEmail)) {
-    return true;
-  }
-  // If order belongs to a different userId, deny access
-  if (userId && orderUserId && orderUserId !== userId) return false;
-  // If guest email was provided and doesn't match order's email, deny access
-  if (normalizedEmail && (orderGuestEmail || orderShipEmail)) return false;
-  return !userId;
-}
-
 type AuthorizedOrderToolResult =
-  | { kind: 'ok'; order: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>; toolName: 'get_order_tracking' | 'get_order_details' }
+  | { kind: 'ok'; order: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>; toolName: 'get_order_tracking' | 'get_order_details'; verifiedEmail?: string }
   | { kind: 'multiple'; orders: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>[]; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'need_order_or_login'; toolName: 'get_order_tracking' | 'get_order_details' }
+  | { kind: 'need_guest_verification'; orderNumber: string; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'unauthorized'; orderNumber: string; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'not_found'; queryLabel?: string; toolName: 'get_order_tracking' | 'get_order_details' };
 
@@ -636,10 +622,25 @@ async function executeAuthorizedOrderTool(params: {
     if (!order) {
       return { kind: 'not_found', queryLabel: orderNumber, toolName };
     }
-    if (!isOrderOwnedByCustomer(order, userId, userEmail)) {
+    const authStatus = checkOrderOwnership({
+      orderUserId: order.user ? String(order.user) : undefined,
+      orderGuestEmail: order.guestEmail,
+      orderShippingEmail: order.shippingAddress?.email,
+      requestUserId: userId,
+      requestEmail: userEmail,
+    });
+    if (authStatus === 'need_verification') {
+      return { kind: 'need_guest_verification', orderNumber: order.orderNumber, toolName };
+    }
+    if (authStatus === 'unauthorized') {
       return { kind: 'unauthorized', orderNumber: order.orderNumber, toolName };
     }
-    return { kind: 'ok', order, toolName };
+    return {
+      kind: 'ok',
+      order,
+      toolName,
+      verifiedEmail: !userId && userEmail ? userEmail.trim().toLowerCase() : undefined,
+    };
   }
 
   if (!userId && !userEmail) {
@@ -716,6 +717,19 @@ function buildOrderToolChatResult(params: {
       sources,
       actionsTaken,
       followUpSuggestions: ['How can I track my order?', 'View Shipping Policy', 'Talk to support specialist'],
+      escalated: false,
+      resolved: false,
+    };
+  }
+
+  if (toolResult.kind === 'need_guest_verification') {
+    actionsTaken.push('awaiting_guest_email_verification');
+    return {
+      reply: `I found Order **${toolResult.orderNumber}**. For your privacy, please share the **email address** used when placing this order (or sign in to your account) so I can verify ownership and show the full details.`,
+      intent: 'order_tracking',
+      sources,
+      actionsTaken,
+      followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
       escalated: false,
       resolved: false,
     };
@@ -799,6 +813,7 @@ function buildOrderToolChatResult(params: {
     sources,
     actionsTaken,
     orderData: summary,
+    verifiedGuestEmail: toolResult.verifiedEmail,
     followUpSuggestions:
       summary.status === 'delivered'
         ? [`Return order ${summary.orderNumber}`, 'Browse Ready to Wear']
@@ -2112,7 +2127,7 @@ async function placeDirectChatOrder(
   };
 }
 
-let openrouterUseFreeFallback = true;
+let openrouterUseFreeFallback = false;
 
 export async function processAIChat(params: {
   message: string;
@@ -2238,8 +2253,13 @@ export async function processAIChat(params: {
   const awaitingReturnOrder =
     isBareOrderCode && sequenceOrderIntent === 'return' && !/\b(where|track|tracking|shipping|address|cancel)\b/i.test(lower);
 
+  const hasPolicyKeyword = /\b(return policy|refund policy|exchange policy|returns? & refunds?|return window|return eligibility)\b/i.test(
+    lower
+  );
+
   const wantsReturnAction =
     !isAskingReturnPolicy &&
+    !hasPolicyKeyword &&
     !wantsHuman &&
     (awaitingReturnOrder ||
       (Boolean(detectedOrderNumber) && /\b(return|refund|exchange|send back|money back)\b/i.test(lower)) ||
@@ -2280,6 +2300,12 @@ export async function processAIChat(params: {
         lower
       ));
 
+  const messageEmail = extractEmailAddress(rawMsg);
+  const awaitingGuestVerification =
+    lastActions.includes('awaiting_guest_email_verification') &&
+    Boolean(messageEmail) &&
+    Boolean(activeOrderContext);
+
   const hasTrackingFollowUpContext =
     sequenceOrderIntent === 'track' ||
     lastActions.includes('awaiting_order_for_tracking') ||
@@ -2290,7 +2316,8 @@ export async function processAIChat(params: {
     !isAskingHowToTrack &&
     !wantsAddressChange &&
     !wantsCancelAction &&
-    ((Boolean(detectedOrderNumber) && !isBareOrderCode) ||
+    (awaitingGuestVerification ||
+      (Boolean(detectedOrderNumber) && !isBareOrderCode) ||
       (isBareOrderCode && sequenceOrderIntent === 'track') ||
       isOrderStatusOrTrackingIntent(msg, {
         hasTrackingFollowUpContext,
@@ -3133,22 +3160,44 @@ export async function processAIChat(params: {
       lower
     );
     const { timeHint, selectionIndex } = extractOrderTimeAndSelectionHints(msg);
+    const effectiveTrackingEmail = params.userEmail || messageEmail || undefined;
     const toolResult = await executeAuthorizedOrderTool({
       toolName: selectOrderToolName(msg),
       orderNumber: activeOrderContext,
       timeHint,
       selectionIndex,
       userId: params.userId,
-      userEmail: params.userEmail,
+      userEmail: effectiveTrackingEmail,
       preferActive,
     });
 
-    return buildOrderToolChatResult({
+    const trackingResponse = buildOrderToolChatResult({
       toolResult,
       sources,
       actionsTaken,
       queryContext: activeOrderContext,
     });
+
+    // Multi-intent support: append verified return or shipping policy if also asked in the same message
+    const alsoAsksReturnPolicy = /\b(return policy|refund policy|exchange policy|return window|can i return)\b/i.test(lower);
+    const alsoAsksShippingCost = /\b(shipping cost|shipping fee|delivery cost|delivery fee|free shipping|shipping policy)\b/i.test(lower);
+    const extraSections: string[] = [];
+
+    if (alsoAsksReturnPolicy) {
+      const rp = (await getPoliciesFromDB('returns'))[0];
+      if (rp) {
+        extraSections.push(`**${rp.title}:** ${rp.summary}`);
+        trackingResponse.sources.push({ type: 'policy', title: rp.title, url: `/policies/${rp.slug}` });
+      }
+    }
+    if (alsoAsksShippingCost && dbShipping[0]) {
+      extraSections.push(`**${dbShipping[0].title}:** ${dbShipping[0].summary}`);
+    }
+    if (extraSections.length > 0) {
+      trackingResponse.reply = `${trackingResponse.reply}\n\n${extraSections.join('\n\n')}`;
+    }
+
+    return trackingResponse;
   }
 
   // --- PREPARE PRODUCT & POLICY MATCHES ---
@@ -3564,65 +3613,195 @@ STRICT RULES:
       ];
 
       let completion;
-      const runModel = (model: string, useJsonMode: boolean, enableTools: boolean) =>
+      const configuredModel = process.env.OPENAI_MODEL?.trim();
+      const runModel = (
+        model: string,
+        useJsonMode: boolean,
+        enableTools: boolean,
+        messagesToSend: OpenAI.Chat.Completions.ChatCompletionMessageParam[]
+      ) =>
         openai.chat.completions.create(
           {
             model,
             temperature: isWebsiteRelated ? 0.25 : 0.4,
-            max_tokens: 380,
-            ...(enableTools ? { tools: ORDER_TOOL_DEFINITIONS, tool_choice: 'auto' as const } : {}),
+            max_tokens: 420,
+            ...(enableTools ? { tools: STORE_TOOL_DEFINITIONS, tool_choice: 'auto' as const } : {}),
             ...(useJsonMode && !enableTools ? { response_format: { type: 'json_object' as const } } : {}),
-            messages: aiMessages,
+            messages: messagesToSend,
           },
-          { timeout: 5500 }
+          { timeout: 6500 }
         );
+
+      const primaryOpenAiModel = configuredModel || 'gpt-4o-mini';
+      const primaryOpenRouterModel = configuredModel || 'openai/gpt-4o-mini';
+      let activeModel = isOpenRouter ? primaryOpenRouterModel : primaryOpenAiModel;
+      let activeToolsEnabled = true;
 
       if (isOpenRouter) {
         if (openrouterUseFreeFallback) {
-          completion = await runModel('openrouter/free', false, false);
+          activeModel = 'openrouter/free';
+          activeToolsEnabled = false;
+          completion = await runModel(activeModel, false, false, aiMessages);
         } else {
           try {
-            completion = await runModel('openai/gpt-4o-mini', true, true);
+            completion = await runModel(activeModel, true, true, aiMessages);
           } catch (orErr) {
             const errMsg = orErr instanceof Error ? orErr.message : String(orErr);
             if (/402|credits|insufficient/i.test(errMsg)) {
               openrouterUseFreeFallback = true;
-              completion = await runModel('openrouter/free', false, false);
+              activeModel = 'openrouter/free';
+              activeToolsEnabled = false;
+              completion = await runModel(activeModel, false, false, aiMessages);
             } else {
               throw orErr;
             }
           }
         }
       } else {
-        completion = await runModel('gpt-4o-mini', true, true);
+        completion = await runModel(activeModel, true, true, aiMessages);
       }
 
-      const toolCalls = completion.choices[0]?.message?.tool_calls;
-      if (Array.isArray(toolCalls) && toolCalls.length > 0) {
-        const firstCall = toolCalls[0] as { function?: { name?: string; arguments?: string } };
-        const fnName = firstCall?.function?.name;
-        if (fnName === 'get_order_tracking' || fnName === 'get_order_details') {
-          let parsedArgs: { orderNumber?: string; timeHint?: OrderTimeHint; selectionIndex?: number } = {};
+      let loopOrderData: AIOrderSummary | undefined;
+      let loopVerifiedEmail: string | undefined;
+      const loopSuggestedProducts: AIProductCard[] = [];
+      const loopMessages = [...aiMessages];
+
+      // Bounded tool-calling loop (max 2 iterations)
+      for (let iter = 0; iter < 2; iter++) {
+        const assistantMsg = completion.choices[0]?.message;
+        const toolCalls = assistantMsg?.tool_calls;
+        if (!Array.isArray(toolCalls) || toolCalls.length === 0 || !activeToolsEnabled) {
+          break;
+        }
+
+        loopMessages.push(assistantMsg as OpenAI.Chat.Completions.ChatCompletionMessageParam);
+
+        for (const tc of toolCalls) {
+          const fnCall = tc as { id: string; function?: { name?: string; arguments?: string } };
+          const fnName = fnCall.function?.name || '';
+          let parsedArgs: Record<string, unknown> = {};
           try {
-            parsedArgs = JSON.parse(firstCall.function?.arguments || '{}');
+            parsedArgs = JSON.parse(fnCall.function?.arguments || '{}');
           } catch {
             parsedArgs = {};
           }
-          const toolResult = await executeAuthorizedOrderTool({
-            toolName: fnName,
-            orderNumber: parsedArgs.orderNumber || activeOrderContext,
-            timeHint: parsedArgs.timeHint,
-            selectionIndex: parsedArgs.selectionIndex,
-            userId: params.userId,
-            userEmail: params.userEmail,
-          });
-          return buildOrderToolChatResult({
-            toolResult,
-            sources,
-            actionsTaken,
-            queryContext: parsedArgs.orderNumber || activeOrderContext,
+
+          let toolPayload: unknown = { error: `Unknown tool: ${fnName}` };
+          actionsTaken.push(`tool:${fnName}`);
+
+          if (fnName === 'get_order_tracking' || fnName === 'get_order_details') {
+            const toolRes = await executeAuthorizedOrderTool({
+              toolName: fnName,
+              orderNumber: typeof parsedArgs.orderNumber === 'string' ? parsedArgs.orderNumber : activeOrderContext,
+              timeHint: parsedArgs.timeHint as OrderTimeHint | undefined,
+              selectionIndex: typeof parsedArgs.selectionIndex === 'number' ? parsedArgs.selectionIndex : undefined,
+              userId: params.userId,
+              userEmail: params.userEmail || messageEmail || undefined,
+            });
+            if (toolRes.kind === 'ok') {
+              loopOrderData = formatOrderSummary(toolRes.order);
+              if (toolRes.verifiedEmail) loopVerifiedEmail = toolRes.verifiedEmail;
+              actionsTaken.push(`track_order:${loopOrderData.orderNumber}`);
+              sources.push({
+                type: 'order',
+                title: `Order ${loopOrderData.orderNumber}`,
+                url: `/track-order?order=${loopOrderData.orderNumber}`,
+              });
+              toolPayload = { status: 'ok', order: loopOrderData };
+            } else if (toolRes.kind === 'multiple') {
+              actionsTaken.push('awaiting_order_selection');
+              toolPayload = {
+                status: 'multiple_orders',
+                orders: toolRes.orders.slice(0, 4).map((o) => ({
+                  orderNumber: o.orderNumber,
+                  status: o.status,
+                  total: o.total,
+                  createdAt: new Date(o.createdAt).toDateString(),
+                })),
+              };
+            } else if (toolRes.kind === 'need_guest_verification') {
+              actionsTaken.push('awaiting_guest_email_verification');
+              toolPayload = {
+                status: 'need_guest_verification',
+                orderNumber: toolRes.orderNumber,
+                message: 'Ask the customer for the checkout email address or to sign in before sharing order details.',
+              };
+            } else if (toolRes.kind === 'need_order_or_login') {
+              actionsTaken.push('awaiting_order_for_tracking');
+              toolPayload = {
+                status: 'need_order_or_login',
+                message: 'Ask the customer for their order number or to sign in.',
+              };
+            } else {
+              toolPayload = { status: toolRes.kind };
+            }
+          } else if (fnName === 'search_products') {
+            const q = typeof parsedArgs.query === 'string' ? parsedArgs.query : msg;
+            const searchRes = searchCatalogProducts(q, liveCtx.products, liveCtx.categories, params.history);
+            const items = searchRes.matches.slice(0, 4);
+            items.forEach((p) => {
+              if (!loopSuggestedProducts.some((sp) => sp.slug === p.slug)) {
+                loopSuggestedProducts.push(toProductCard(p));
+              }
+            });
+            if (items.length > 0) {
+              sources.push({ type: 'product', title: `${storeName} Product Catalog`, url: '/products' });
+            }
+            toolPayload = {
+              products: items.map((p) => ({
+                name: p.name,
+                slug: p.slug,
+                price: p.price,
+                inStock: p.stock > 0,
+                sizes: p.sizes,
+                colors: p.colors,
+              })),
+            };
+          } else if (fnName === 'get_product_details') {
+            const needle = String(parsedArgs.productNameOrSlug || '').toLowerCase();
+            const found = liveCtx.products.find(
+              (p) => p.slug.toLowerCase() === needle || p.name.toLowerCase().includes(needle)
+            );
+            if (found) {
+              if (!loopSuggestedProducts.some((sp) => sp.slug === found.slug)) {
+                loopSuggestedProducts.push(toProductCard(found));
+              }
+              sources.push({ type: 'product', title: found.name, url: `/products/${found.slug}` });
+              toolPayload = {
+                name: found.name,
+                slug: found.slug,
+                price: found.price,
+                inStock: found.stock > 0,
+                sizes: found.sizes,
+                colors: found.colors,
+                material: found.material,
+                careInstructions: found.careInstructions,
+              };
+            } else {
+              toolPayload = { status: 'not_found' };
+            }
+          } else if (fnName === 'get_shipping_policy') {
+            const sp = (await getPoliciesFromDB('shipping'))[0];
+            if (sp) sources.push({ type: 'policy', title: sp.title, url: `/policies/${sp.slug}` });
+            toolPayload = sp
+              ? { title: sp.title, section: sp.section, summary: sp.summary }
+              : { freeShippingThreshold: liveCtx.settings?.freeShippingThreshold ?? 75, standardShippingCost: liveCtx.settings?.standardShippingCost ?? 5 };
+          } else if (fnName === 'get_return_policy') {
+            const rp = (await getPoliciesFromDB('returns'))[0];
+            if (rp) sources.push({ type: 'policy', title: rp.title, url: `/policies/${rp.slug}` });
+            toolPayload = rp
+              ? { title: rp.title, section: rp.section, summary: rp.summary }
+              : { returnWindowDays };
+          }
+
+          loopMessages.push({
+            role: 'tool',
+            tool_call_id: fnCall.id,
+            content: JSON.stringify(toolPayload),
           });
         }
+
+        completion = await runModel(activeModel, true, false, loopMessages);
       }
 
       const rawContent = completion.choices[0]?.message?.content?.trim() || '';
@@ -3716,12 +3895,21 @@ STRICT RULES:
           ? parsedJson.followUps.filter((x) => typeof x === 'string' && x.trim()).slice(0, 3)
           : [];
 
+        const mergedCards =
+          cards.length > 0
+            ? cards
+            : loopSuggestedProducts.length > 0
+              ? loopSuggestedProducts.slice(0, 4)
+              : undefined;
+
         return {
           reply: aiText,
-          intent: resolvedIntent,
+          intent: loopOrderData ? 'order_tracking' : resolvedIntent,
           sources,
           actionsTaken,
-          suggestedProducts: cards.length > 0 ? cards : undefined,
+          orderData: loopOrderData,
+          verifiedGuestEmail: loopVerifiedEmail,
+          suggestedProducts: mergedCards,
           followUpSuggestions:
             aiFollowUps.length > 0 ? aiFollowUps : liveCtx.dynamicFollowUps,
           escalated: false,

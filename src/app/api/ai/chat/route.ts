@@ -173,13 +173,11 @@ export async function POST(request: NextRequest) {
       message,
       sessionId: incomingSessionId,
       orderNumberContext,
-      userEmail: clientEmail,
-      userName: clientName,
       tabAuthenticated,
       currentProductSlug,
     } = body;
 
-    if (!message || typeof message !== 'string') {
+    if (!message || typeof message !== 'string' || !message.trim()) {
       return NextResponse.json({ success: false, error: 'Message is required' }, { status: 400 });
     }
 
@@ -188,17 +186,30 @@ export async function POST(request: NextRequest) {
     const effectiveSessionEmail = allowSessionUser ? session?.user?.email : undefined;
     const effectiveSessionName = allowSessionUser ? session?.user?.name : undefined;
 
-    const sessionId = incomingSessionId || `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    let sessionId =
+      typeof incomingSessionId === 'string' && incomingSessionId.trim()
+        ? incomingSessionId.trim()
+        : `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
     let aiSession = await AISession.findOne({ sessionId });
+    if (aiSession?.user && String(aiSession.user) !== String(effectiveUserId || '')) {
+      // Prevent cross-user session hijacking / conversation leakage
+      sessionId = `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      aiSession = null;
+    }
     if (!aiSession) {
       aiSession = await AISession.create({
         sessionId,
         user: effectiveUserId || undefined,
-        guestEmail: effectiveSessionEmail || clientEmail || undefined,
+        guestEmail: effectiveSessionEmail || undefined,
         messages: [],
         orderNumberContext,
       });
+    } else if (effectiveUserId && !aiSession.user) {
+      aiSession.user = effectiveUserId as unknown as typeof aiSession.user;
+      if (effectiveSessionEmail && !aiSession.guestEmail) {
+        aiSession.guestEmail = effectiveSessionEmail;
+      }
     }
 
     const history = aiSession.messages.slice(-8).map((m) => ({
@@ -212,13 +223,17 @@ export async function POST(request: NextRequest) {
       message,
       sessionId,
       userId: effectiveUserId,
-      userEmail: effectiveSessionEmail || (allowSessionUser ? aiSession.guestEmail : undefined) || clientEmail,
-      userName: effectiveSessionName || clientName,
+      userEmail: effectiveSessionEmail || (aiSession.guestEmail ? aiSession.guestEmail : undefined),
+      userName: effectiveSessionName || undefined,
       orderNumberContext: orderNumberContext || aiSession.orderNumberContext,
       currentProductSlug: typeof currentProductSlug === 'string' ? currentProductSlug : undefined,
       pendingOrder: aiSession.pendingOrder || null,
       history,
     });
+
+    if (result.verifiedGuestEmail && !aiSession.guestEmail) {
+      aiSession.guestEmail = result.verifiedGuestEmail;
+    }
 
     if (result.pendingOrder) {
       aiSession.pendingOrder = result.pendingOrder;
@@ -274,6 +289,7 @@ export async function POST(request: NextRequest) {
 
     const clientResult = { ...result };
     delete clientResult.pendingOrder;
+    delete clientResult.verifiedGuestEmail;
 
     return NextResponse.json({
       success: true,
