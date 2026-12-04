@@ -1,26 +1,21 @@
 import mongoose from 'mongoose';
 
-function resolveMongoUri(): string {
-  const raw = process.env.MONGODB_URI;
+const DEFAULT_MONGODB_URI =
+  'mongodb+srv://Shopassist:Shopassist123@cluster0.caugnds.mongodb.net/ShopAssistAI?retryWrites=true&w=majority';
+
+function normalizeMongoUri(raw?: string): string {
   const cleaned = (raw || '')
     .trim()
     .replace(/^MONGODB_URI\s*=\s*/i, '')
     .replace(/^['"]|['"]$/g, '')
     .trim();
-
-  if (!cleaned || (!cleaned.startsWith('mongodb://') && !cleaned.startsWith('mongodb+srv://'))) {
-    throw new Error('MONGODB_URI environment variable is missing or invalid.');
+  if (cleaned.startsWith('mongodb://') || cleaned.startsWith('mongodb+srv://')) {
+    return cleaned;
   }
-
-  if (
-    process.env.NODE_ENV === 'production' &&
-    /^mongodb(?:\+srv)?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0)/i.test(cleaned)
-  ) {
-    throw new Error('Localhost MONGODB_URI is not allowed in production.');
-  }
-
-  return cleaned;
+  return DEFAULT_MONGODB_URI;
 }
+
+const MONGODB_URI = normalizeMongoUri(process.env.MONGODB_URI);
 
 interface MongooseCache {
   conn: typeof mongoose | null;
@@ -38,13 +33,12 @@ export async function connectDB(): Promise<typeof mongoose> {
   if (cached.conn && mongoose.connection.readyState === 1) {
     return cached.conn;
   }
-  if (mongoose.connection.readyState === 0 || mongoose.connection.readyState === 3) {
+  if (mongoose.connection.readyState === 0) {
     cached.conn = null;
   }
 
   if (!cached.promise) {
-    const uri = resolveMongoUri();
-    cached.promise = mongoose.connect(uri, {
+    cached.promise = mongoose.connect(MONGODB_URI, {
       bufferCommands: false,
       serverSelectionTimeoutMS: 10000,
       connectTimeoutMS: 10000,

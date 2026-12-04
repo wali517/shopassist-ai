@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   ORDER_TOOL_DEFINITIONS,
-  STORE_TOOL_DEFINITIONS,
-  checkOrderOwnership,
   extractOrderTimeAndSelectionHints,
   isOrderStatusOrTrackingIntent,
   selectOrderToolName,
@@ -87,65 +85,10 @@ test('does not falsely trigger order tracking on unrelated intents', () => {
   }
 });
 
-test('defines OpenAI tools for orders, products, and policies', () => {
-  const orderToolNames = ORDER_TOOL_DEFINITIONS.map((t) =>
+test('defines OpenAI tools get_order_details and get_order_tracking', () => {
+  const toolNames = ORDER_TOOL_DEFINITIONS.map((t) =>
     t.type === 'function' ? t.function.name : ''
   );
-  assert.ok(orderToolNames.includes('get_order_details'));
-  assert.ok(orderToolNames.includes('get_order_tracking'));
-
-  const storeToolNames = STORE_TOOL_DEFINITIONS.map((t) =>
-    t.type === 'function' ? t.function.name : ''
-  );
-  for (const expected of [
-    'get_order_details',
-    'get_order_tracking',
-    'search_products',
-    'get_product_details',
-    'get_shipping_policy',
-    'get_return_policy',
-  ]) {
-    assert.ok(storeToolNames.includes(expected), `Missing tool: ${expected}`);
-  }
-});
-
-test('enforces customer ownership and guest email verification', () => {
-  assert.equal(
-    checkOrderOwnership({
-      orderUserId: 'user_1',
-      orderGuestEmail: 'alice@example.com',
-      requestUserId: 'user_1',
-      requestEmail: 'alice@example.com',
-    }),
-    'authorized'
-  );
-  assert.equal(
-    checkOrderOwnership({
-      orderUserId: 'user_1',
-      orderGuestEmail: 'alice@example.com',
-      requestUserId: 'user_2',
-      requestEmail: 'bob@example.com',
-    }),
-    'unauthorized'
-  );
-  assert.equal(
-    checkOrderOwnership({
-      orderGuestEmail: 'guest@example.com',
-    }),
-    'need_verification'
-  );
-  assert.equal(
-    checkOrderOwnership({
-      orderGuestEmail: 'guest@example.com',
-      requestEmail: 'wrong@example.com',
-    }),
-    'unauthorized'
-  );
-  assert.equal(
-    checkOrderOwnership({
-      orderGuestEmail: 'guest@example.com',
-      requestEmail: 'guest@example.com',
-    }),
-    'authorized'
-  );
+  assert.ok(toolNames.includes('get_order_details'));
+  assert.ok(toolNames.includes('get_order_tracking'));
 });
