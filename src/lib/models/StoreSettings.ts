@@ -50,7 +50,7 @@ const StoreSettingsSchema = new Schema<IStoreSettings>(
     smtpHost: { type: String, default: process.env.EMAIL_HOST || 'smtp.gmail.com' },
     smtpPort: { type: Number, default: Number(process.env.EMAIL_PORT || 587) },
     smtpUser: { type: String, default: process.env.EMAIL_USER || '' },
-    smtpPass: { type: String, default: process.env.EMAIL_PASS || '' },
+    smtpPass: { type: String, default: process.env.EMAIL_PASS || '', select: false },
     smtpFrom: { type: String, default: process.env.EMAIL_FROM || 'wecare@shopassistai.com' },
     stripeEnabled: { type: Boolean, default: true },
     stripePublishableKey: { type: String, default: process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || '' },

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import EmailLog from '@/lib/models/EmailLog';
 import { getAdminFromRequest } from '@/lib/adminAuth';
-import { sendStoreEmail, verifyAndSendTestEmail } from '@/lib/email';
+import { processScheduledEmailRetries, sendStoreEmail, verifyAndSendTestEmail } from '@/lib/email';
 
 export async function GET(request: NextRequest) {
   try {
@@ -28,6 +28,11 @@ export async function POST(request: NextRequest) {
     await connectDB();
     const body = await request.json();
     const { action, to, subject, message } = body || {};
+
+    if (action === 'retry_due') {
+      const summary = await processScheduledEmailRetries(20);
+      return NextResponse.json({ success: true, data: summary });
+    }
 
     if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(to).trim())) {
       return NextResponse.json({ success: false, error: 'Valid recipient email is required' }, { status: 400 });

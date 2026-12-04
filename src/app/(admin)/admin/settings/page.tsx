@@ -528,8 +528,8 @@ export default function AdminSettingsPage() {
                     type="password"
                     value={settings.smtpPass || ''}
                     placeholder={
-                      settings.envEmailPassConfigured
-                        ? 'Configured in .env.local (override here if needed)'
+                      settings.smtpPassConfigured || settings.envEmailPassConfigured
+                        ? '•••••••• (saved — enter new password to change)'
                         : 'Enter SMTP app password'
                     }
                     onChange={(e) => setSettings({ ...settings, smtpPass: e.target.value })}
