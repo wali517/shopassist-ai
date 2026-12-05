@@ -148,11 +148,10 @@ function AdminSettingsContent() {
           <button
             key={t.id}
             onClick={() => setTab(t.id as typeof tab)}
-            className={`flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-[10px] text-xs font-semibold cursor-pointer transition-colors shrink-0 ${
-              tab === t.id
-                ? 'bg-black text-white'
-                : 'bg-white border border-[#e5e5e5] text-[#555555] hover:border-black hover:text-black'
-            }`}
+            className={`flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-[10px] text-xs font-semibold cursor-pointer transition-colors shrink-0 ${tab === t.id
+              ? 'bg-black text-white'
+              : 'bg-white border border-[#e5e5e5] text-[#555555] hover:border-black hover:text-black'
+              }`}
           >
             <t.icon className="w-3.5 h-3.5" /> {t.label}
           </button>
@@ -172,7 +171,7 @@ function AdminSettingsContent() {
 
           <div>
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1.5">
-              Store Logo URL (/shopassist-logo.svg uses ShopAssist AI Brand Mark)
+              Store Logo
             </label>
             <input
               value={storefront.logoUrl || '/shopassist-logo.svg'}
@@ -200,7 +199,7 @@ function AdminSettingsContent() {
 
           <div>
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1.5">
-              Search Drawer Suggestion Tags (comma separated)
+              Search Drawer Suggestion Tags
             </label>
             <input
               value={(storefront.searchSuggestions || []).join(', ')}
@@ -296,9 +295,9 @@ function AdminSettingsContent() {
             {emailLogs
               .slice(
                 (Math.min(emailPage, Math.max(1, Math.ceil(emailLogs.length / Math.max(1, emailPageSize)))) - 1) *
-                  emailPageSize,
+                emailPageSize,
                 Math.min(emailPage, Math.max(1, Math.ceil(emailLogs.length / Math.max(1, emailPageSize)))) *
-                  emailPageSize
+                emailPageSize
               )
               .map((log) => (
                 <div key={log._id} className="p-4 text-xs flex flex-wrap justify-between gap-3">
@@ -311,13 +310,12 @@ function AdminSettingsContent() {
                   </div>
                   <div className="text-right">
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] uppercase font-bold ${
-                        log.status === 'sent'
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : log.status === 'failed'
+                      className={`px-2 py-0.5 rounded-full text-[10px] uppercase font-bold ${log.status === 'sent'
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : log.status === 'failed'
                           ? 'bg-red-50 text-red-700 border border-red-200'
                           : 'bg-[#f4f4f6] text-black border border-[#e5e5e5]'
-                      }`}
+                        }`}
                     >
                       {log.status}
                     </span>
@@ -350,7 +348,7 @@ function AdminSettingsContent() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1">
-                    Store Name (Synced to Footer &amp; Contact)
+                    Store Name
                   </label>
                   <input
                     value={settings.storeName || ''}
@@ -360,7 +358,7 @@ function AdminSettingsContent() {
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1">
-                    Support Email (Synced to Footer &amp; Contact)
+                    Support Email
                   </label>
                   <input
                     value={settings.supportEmail || ''}
@@ -370,7 +368,7 @@ function AdminSettingsContent() {
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1">
-                    Support Phone (Synced to Footer &amp; Contact)
+                    Support Phone
                   </label>
                   <input
                     value={settings.supportPhone || ''}
@@ -380,7 +378,7 @@ function AdminSettingsContent() {
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1">
-                    Flagship Address (Synced to Contact Page)
+                    Flagship Address
                   </label>
                   <input
                     value={settings.address || ''}
@@ -444,11 +442,10 @@ function AdminSettingsContent() {
                   onClick={() =>
                     setSettings({ ...settings, stripeEnabled: !settings.stripeEnabled })
                   }
-                  className={`px-4 py-2.5 rounded-[10px] border font-semibold transition-colors cursor-pointer ${
-                    settings.stripeEnabled
-                      ? 'bg-black text-white border-black'
-                      : 'bg-white text-[#444444] border-[#d4d4d4] hover:border-black'
-                  }`}
+                  className={`px-4 py-2.5 rounded-[10px] border font-semibold transition-colors cursor-pointer ${settings.stripeEnabled
+                    ? 'bg-black text-white border-black'
+                    : 'bg-white text-[#444444] border-[#d4d4d4] hover:border-black'
+                    }`}
                 >
                   {settings.stripeEnabled ? '✓ Stripe Card Payments Enabled' : 'Enable Stripe Card Payments'}
                 </button>
@@ -457,11 +454,10 @@ function AdminSettingsContent() {
                   onClick={() =>
                     setSettings({ ...settings, codEnabled: !settings.codEnabled })
                   }
-                  className={`px-4 py-2.5 rounded-[10px] border font-semibold transition-colors cursor-pointer ${
-                    settings.codEnabled
-                      ? 'bg-black text-white border-black'
-                      : 'bg-white text-[#444444] border-[#d4d4d4] hover:border-black'
-                  }`}
+                  className={`px-4 py-2.5 rounded-[10px] border font-semibold transition-colors cursor-pointer ${settings.codEnabled
+                    ? 'bg-black text-white border-black'
+                    : 'bg-white text-[#444444] border-[#d4d4d4] hover:border-black'
+                    }`}
                 >
                   {settings.codEnabled ? '✓ Cash on Delivery Enabled' : 'Enable Cash on Delivery'}
                 </button>
@@ -472,11 +468,10 @@ function AdminSettingsContent() {
           {tab === 'email' && (
             <div className="space-y-5">
               <div
-                className={`p-3.5 rounded-xl border text-xs ${
-                  settings.smtpConfigured
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-amber-50 border-amber-200 text-amber-900'
-                }`}
+                className={`p-3.5 rounded-xl border text-xs ${settings.smtpConfigured
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-amber-50 border-amber-200 text-amber-900'
+                  }`}
               >
                 {settings.smtpConfigured ? (
                   <span>
@@ -518,7 +513,7 @@ function AdminSettingsContent() {
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1">
-                    SMTP User (Gmail / SMTP Email)
+                    SMTP User
                   </label>
                   <input
                     type="email"
@@ -546,7 +541,7 @@ function AdminSettingsContent() {
                 </div>
                 <div className="md:col-span-2">
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1">
-                    Reply-To / From Display Address
+                    Display Address
                   </label>
                   <input
                     value={settings.smtpFrom || ''}
