@@ -34,7 +34,7 @@ export default function AdminHeader({
             type="button"
             onClick={onOpenMobileMenu}
             aria-label="Open admin menu"
-            className="lg:hidden p-2 -ml-1 rounded-lg text-neutral-700 hover:text-black hover:bg-neutral-100 cursor-pointer shrink-0"
+            className="lg:hidden p-2 rounded-lg text-neutral-700 hover:text-black hover:bg-neutral-100 border border-[#e5e5e5] cursor-pointer shrink-0"
           >
             <Menu className="w-5 h-5" />
           </button>

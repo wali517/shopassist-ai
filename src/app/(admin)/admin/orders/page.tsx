@@ -42,8 +42,9 @@ export default function AdminOrdersPage() {
   }, [load]);
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap gap-2">
+    <div className="space-y-4 lg:space-y-5">
+      {/* Desktop: status pills above search bar */}
+      <div className="hidden lg:flex flex-wrap gap-2">
         {['all', 'pending', 'confirmed', 'processing', 'shipped', 'delivered', 'return_requested', 'cancelled'].map((st) => (
           <button
             key={st}
@@ -71,8 +72,8 @@ export default function AdminOrdersPage() {
         }}
         className="flex gap-2"
       >
-        <div className="flex items-center gap-2 bg-white border border-[#e5e5e5] hover:border-black rounded-[10px] px-3.5 py-2.5 flex-1 transition-colors">
-          <Search className="w-4 h-4 text-neutral-400" />
+        <div className="flex items-center gap-2 bg-white border border-[#e5e5e5] hover:border-black rounded-[10px] px-3.5 py-2.5 flex-1 min-w-0 transition-colors">
+          <Search className="w-4 h-4 text-neutral-400 shrink-0" />
           <input
             value={search}
             onChange={(e) => {
@@ -82,7 +83,7 @@ export default function AdminOrdersPage() {
               setActiveSearch(v.trim());
             }}
             placeholder="Search by order #, customer name or email..."
-            className="bg-transparent text-sm text-black placeholder-neutral-400 outline-none flex-1"
+            className="bg-transparent text-sm text-black placeholder-neutral-400 outline-none flex-1 min-w-0"
           />
         </div>
         <button
@@ -92,6 +93,28 @@ export default function AdminOrdersPage() {
           Search
         </button>
       </form>
+
+      {/* Mobile & Tablet: single selected filter dropdown under search bar */}
+      <div className="lg:hidden flex items-center gap-2">
+        <label htmlFor="mobile-order-status-filter" className="text-xs font-semibold uppercase tracking-wider text-[#555555] shrink-0">
+          Status:
+        </label>
+        <select
+          id="mobile-order-status-filter"
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(1);
+          }}
+          className="flex-1 bg-white border border-[#e5e5e5] hover:border-black text-black text-xs font-semibold uppercase tracking-wide rounded-[10px] px-3.5 py-2.5 outline-none transition-colors"
+        >
+          {['all', 'pending', 'confirmed', 'processing', 'shipped', 'delivered', 'return_requested', 'cancelled'].map((st) => (
+            <option key={st} value={st}>
+              {st === 'all' ? 'All Orders' : st.replace('_', ' ')}
+            </option>
+          ))}
+        </select>
+      </div>
 
       <div className="bg-white border border-[#e5e5e5] rounded-2xl overflow-hidden shadow-xs">
         <div className="md:hidden divide-y divide-[#f2f2f2]">

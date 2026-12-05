@@ -1,7 +1,8 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { signOut } from 'next-auth/react';
 import {
   LayoutDashboard,
@@ -15,9 +16,15 @@ import {
   Settings,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   LogOut,
   ExternalLink,
   X,
+  Store,
+  LayoutTemplate,
+  CreditCard,
+  Mail,
+  Lock,
 } from 'lucide-react';
 import { notifyStoreSync } from '@/lib/sync';
 import { clearTabSession } from '@/lib/tabAuth';
@@ -35,6 +42,16 @@ const NAV_ITEMS = [
   { label: 'Settings & Store CMS', href: '/admin/settings', icon: Settings },
 ];
 
+const SETTINGS_CHILDREN = [
+  { id: 'general', label: 'Store & Shipping', icon: Store },
+  { id: 'cms', label: 'Storefront CMS', icon: LayoutTemplate },
+  { id: 'payments', label: 'Stripe & Payments', icon: CreditCard },
+  { id: 'email', label: 'SMTP Email Config', icon: Mail },
+  { id: 'ai', label: 'AI Assistant', icon: Bot },
+  { id: 'security', label: 'Admin Password', icon: Lock },
+  { id: 'emaillogs', label: 'Email Logs', icon: Mail },
+];
+
 export default function AdminSidebar({
   open,
   mobileOpen = false,
@@ -47,8 +64,12 @@ export default function AdminSidebar({
   onCloseMobile?: () => void;
 }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const router = useRouter();
   const expanded = open || mobileOpen;
+  const isSettingsRoute = pathname === '/admin/settings' || pathname.startsWith('/admin/settings/');
+  const activeSettingsTab = searchParams.get('tab') || 'general';
+  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(isSettingsRoute);
 
   const handleLogout = async () => {
     clearTabSession();
@@ -126,6 +147,73 @@ export default function AdminSidebar({
       <nav className="flex-1 py-4 px-2.5 overflow-y-auto space-y-1">
         {NAV_ITEMS.map(({ label, href, icon: Icon }) => {
           const isActive = pathname === href || pathname.startsWith(href + '/');
+          if (href === '/admin/settings') {
+            return (
+              <div key={href}>
+                {/* Desktop: standard single Settings link */}
+                <Link
+                  href={href}
+                  onClick={() => onCloseMobile?.()}
+                  title={!expanded ? label : undefined}
+                  className={`hidden lg:flex items-center gap-3 px-3 py-2.5 rounded-[10px] transition-colors ${
+                    isActive
+                      ? 'bg-black text-white shadow-xs'
+                      : 'text-[#555555] hover:bg-[#f4f4f6] hover:text-black'
+                  } ${!expanded ? 'justify-center' : ''}`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  {expanded && <span className="text-xs font-medium tracking-wide truncate">{label}</span>}
+                </Link>
+
+                {/* Mobile/Tablet: Settings parent with child tabs */}
+                <div className="lg:hidden space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => setMobileSettingsOpen((prev) => !prev)}
+                    className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-[10px] transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-black text-white shadow-xs'
+                        : 'text-[#555555] hover:bg-[#f4f4f6] hover:text-black'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="text-xs font-medium tracking-wide truncate">{label}</span>
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                        mobileSettingsOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                  {mobileSettingsOpen && (
+                    <div className="pl-4 ml-3 border-l border-[#e5e5e5] space-y-1 py-0.5">
+                      {SETTINGS_CHILDREN.map((child) => {
+                        const ChildIcon = child.icon;
+                        const childActive = isSettingsRoute && activeSettingsTab === child.id;
+                        return (
+                          <Link
+                            key={child.id}
+                            href={`/admin/settings?tab=${child.id}`}
+                            onClick={() => onCloseMobile?.()}
+                            className={`flex items-center gap-2.5 px-3 py-2 rounded-[8px] text-xs transition-colors ${
+                              childActive
+                                ? 'bg-[#f4f4f6] text-black font-semibold'
+                                : 'text-[#666666] hover:bg-[#f4f4f6] hover:text-black font-medium'
+                            }`}
+                          >
+                            <ChildIcon className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{child.label}</span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          }
+
           return (
             <Link
               key={href}

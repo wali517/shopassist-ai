@@ -108,7 +108,7 @@ export default function EditProductPage() {
   if (loading) return <div className="p-8 text-neutral-500 text-sm">Loading product...</div>;
 
   return (
-    <div className="max-w-4xl space-y-6">
+    <div className="w-full space-y-6">
       <div className="flex items-center justify-between">
         <Link
           href="/admin/products"

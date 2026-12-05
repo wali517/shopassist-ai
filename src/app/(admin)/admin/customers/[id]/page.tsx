@@ -38,7 +38,7 @@ export default function AdminCustomerDetailPage() {
   if (!data) return <AdminDetailSkeleton />;
 
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="space-y-6 w-full">
       <Link
         href="/admin/customers"
         className="text-neutral-500 hover:text-black text-xs inline-flex items-center gap-1.5"

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Send } from 'lucide-react';
+import { Send, ArrowLeft } from 'lucide-react';
 import { notifyStoreSync, subscribeStoreSync } from '@/lib/sync';
 import AdminPagination from '@/components/admin/AdminPagination';
 import { SkeletonBox } from '@/components/ui/Skeletons';
@@ -14,6 +14,7 @@ export default function AdminTicketsPage() {
   const [loading, setLoading] = useState(true);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [selected, setSelected] = useState<any>(null);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [reply, setReply] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -66,11 +67,15 @@ export default function AdminTicketsPage() {
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      <div className="lg:col-span-5 bg-white border border-[#e5e5e5] rounded-2xl overflow-hidden shadow-xs flex flex-col">
+      <div
+        className={`${
+          mobileDetailOpen ? 'hidden lg:flex' : 'flex'
+        } lg:col-span-5 bg-white border border-[#e5e5e5] rounded-2xl overflow-hidden shadow-xs flex-col`}
+      >
         <div className="p-4 border-b border-[#efefef] text-black font-semibold text-sm uppercase tracking-[0.06em]">
           Support Tickets ({tickets.length})
         </div>
-        <div className="divide-y divide-[#f2f2f2] flex-1 max-h-[300px] lg:max-h-[600px] overflow-y-auto">
+        <div className="divide-y divide-[#f2f2f2] flex-1 max-h-[70vh] lg:max-h-[600px] overflow-y-auto">
           {loading ? (
             <div className="p-4 space-y-3">
               {Array.from({ length: 5 }).map((_, i) => (
@@ -91,7 +96,10 @@ export default function AdminTicketsPage() {
               <button
                 key={t._id}
                 type="button"
-                onClick={() => setSelected(t)}
+                onClick={() => {
+                  setSelected(t);
+                  setMobileDetailOpen(true);
+                }}
                 className={`w-full text-left p-4 hover:bg-[#fafafa] transition cursor-pointer ${
                   selected?._id === t._id ? 'bg-[#f4f4f6] border-l-2 border-black' : ''
                 }`}
@@ -123,12 +131,23 @@ export default function AdminTicketsPage() {
         />
       </div>
 
-      <div className="lg:col-span-7 bg-white border border-[#e5e5e5] rounded-2xl p-6 flex flex-col shadow-xs">
+      <div
+        className={`${
+          mobileDetailOpen ? 'flex' : 'hidden lg:flex'
+        } lg:col-span-7 bg-white border border-[#e5e5e5] rounded-2xl p-4 sm:p-6 flex-col shadow-xs min-w-0`}
+      >
         {selected ? (
           <>
+            <button
+              type="button"
+              onClick={() => setMobileDetailOpen(false)}
+              className="lg:hidden inline-flex items-center gap-1.5 text-xs font-semibold text-black mb-4 self-start px-3 py-1.5 rounded-[8px] border border-[#e5e5e5] hover:border-black cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to Tickets
+            </button>
             <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#efefef]">
-              <div>
-                <h2 className="text-black font-bold">{selected.subject}</h2>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-black font-bold break-words">{selected.subject}</h2>
                 <p className="text-xs text-[#666666]">
                   {selected.ticketNumber} · Priority: {selected.priority}
                 </p>
@@ -192,7 +211,7 @@ export default function AdminTicketsPage() {
                 value={reply}
                 onChange={(e) => setReply(e.target.value)}
                 placeholder="Write reply to customer..."
-                className="flex-1 bg-white border border-[#e5e5e5] hover:border-black rounded-[10px] px-4 py-2.5 text-sm text-black outline-none transition-colors"
+                className="flex-1 min-w-0 bg-white border border-[#e5e5e5] hover:border-black rounded-[10px] px-4 py-2.5 text-sm text-black outline-none transition-colors"
               />
               <button
                 type="submit"

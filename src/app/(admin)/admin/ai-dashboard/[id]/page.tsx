@@ -131,7 +131,7 @@ function AdminAIChatFullContent() {
 
   if (!session) {
     return (
-      <div className="max-w-5xl mx-auto space-y-4">
+      <div className="w-full space-y-4">
         <Link
           href="/admin/ai-dashboard"
           className="text-neutral-500 hover:text-black text-xs inline-flex items-center gap-1.5"
@@ -151,7 +151,7 @@ function AdminAIChatFullContent() {
     filterIntent !== 'all' ? filterIntent : session.primaryIntent;
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
+    <div className="w-full space-y-6">
       {/* Top Back Bar & Admin Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link

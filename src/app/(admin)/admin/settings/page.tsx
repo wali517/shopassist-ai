@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import { useSearchParams, useRouter } from 'next/navigation';
 import { Save, Mail, Lock, CreditCard, Bot, Store, LayoutTemplate } from 'lucide-react';
 import { notifyStoreSync } from '@/lib/sync';
 import { markTabSession } from '@/lib/tabAuth';
@@ -8,10 +9,17 @@ import AdminPagination from '@/components/admin/AdminPagination';
 import { AdminDetailSkeleton } from '@/components/ui/Skeletons';
 import toast from 'react-hot-toast';
 
-export default function AdminSettingsPage() {
-  const [tab, setTab] = useState<
-    'general' | 'cms' | 'payments' | 'email' | 'security' | 'ai' | 'emaillogs'
-  >('general');
+type SettingsTab = 'general' | 'cms' | 'payments' | 'email' | 'security' | 'ai' | 'emaillogs';
+const VALID_TABS: SettingsTab[] = ['general', 'cms', 'payments', 'email', 'security', 'ai', 'emaillogs'];
+
+function AdminSettingsContent() {
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const urlTab = searchParams.get('tab') as SettingsTab | null;
+  const tab: SettingsTab = urlTab && VALID_TABS.includes(urlTab) ? urlTab : 'general';
+  const setTab = (nextTab: SettingsTab) => {
+    router.replace(`/admin/settings?tab=${nextTab}`, { scroll: false });
+  };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [settings, setSettings] = useState<any>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -126,8 +134,8 @@ export default function AdminSettingsPage() {
   if (!settings) return <AdminDetailSkeleton />;
 
   return (
-    <div className="space-y-6 max-w-5xl">
-      <div className="flex overflow-x-auto sm:flex-wrap gap-2 pb-1">
+    <div className="space-y-6 w-full">
+      <div className="hidden lg:flex lg:flex-wrap gap-2 pb-1">
         {[
           { id: 'general', label: 'Store & Shipping', icon: Store },
           { id: 'cms', label: 'Storefront CMS', icon: LayoutTemplate },
@@ -231,7 +239,7 @@ export default function AdminSettingsPage() {
       ) : tab === 'security' ? (
         <form
           onSubmit={changeAdminPassword}
-          className="bg-white border border-[#e5e5e5] rounded-2xl p-6 space-y-4 max-w-md text-sm shadow-xs"
+          className="bg-white border border-[#e5e5e5] rounded-2xl p-4 sm:p-6 space-y-4 w-full text-sm shadow-xs"
         >
           <h2 className="text-black font-semibold text-sm uppercase tracking-wider">
             Admin Account &amp; Password Settings
@@ -582,5 +590,13 @@ export default function AdminSettingsPage() {
         </form>
       )}
     </div>
+  );
+}
+
+export default function AdminSettingsPage() {
+  return (
+    <Suspense fallback={<AdminDetailSkeleton />}>
+      <AdminSettingsContent />
+    </Suspense>
   );
 }

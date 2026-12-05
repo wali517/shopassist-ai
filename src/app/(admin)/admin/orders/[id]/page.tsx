@@ -115,7 +115,7 @@ export default function AdminOrderDetailPage() {
   if (!order) return <AdminDetailSkeleton />;
 
   return (
-    <div className="max-w-5xl space-y-6">
+    <div className="w-full space-y-6">
       <ConfirmModal
         open={cancelModalOpen}
         title="Cancel Order?"
