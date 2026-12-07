@@ -39,20 +39,20 @@ export default function AccountPage() {
   const [newAddr, setNewAddr] = useState<Address>({ label: 'Home', street: '', city: 'New York', province: 'NY', postalCode: '10001' });
 
   useEffect(() => {
-    const tab = getTabSession();
+    const currentTab = getTabSession();
     if (status === 'unauthenticated') {
       clearTabSession();
       router.replace('/auth/login');
       return;
     }
     if (status === 'authenticated') {
-      if (!tab) {
-        clearTabSession();
-        void signOut({ redirect: false }).then(() => router.replace('/auth/login'));
+      const sessionRole = (session?.user as { role?: string } | undefined)?.role;
+      if (sessionRole === 'admin' || currentTab?.role === 'admin') {
+        router.replace('/admin/dashboard');
         return;
       }
-      if ((session?.user as { role?: string } | undefined)?.role === 'admin' || tab.role === 'admin') {
-        router.replace('/admin/dashboard');
+      if (!currentTab && session?.user?.email) {
+        markTabSession('customer', session.user.email, session.user.name || undefined);
       }
     }
   }, [status, session, router]);

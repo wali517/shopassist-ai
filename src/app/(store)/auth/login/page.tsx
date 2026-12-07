@@ -39,11 +39,18 @@ export default function LoginPage() {
 
       const resolvedRole = authJson.role === 'admin' ? 'admin' : 'customer';
       if (resolvedRole !== 'admin') {
-        await signIn('credentials', {
-          email,
+        const signInRes = await signIn('credentials', {
+          email: email.trim().toLowerCase(),
           password,
           redirect: false,
         });
+        if (!signInRes || signInRes.error || signInRes.ok === false) {
+          const msg = 'Unable to start customer session. Please try again.';
+          setError(msg);
+          toast.error(msg);
+          setLoading(false);
+          return;
+        }
       }
 
       clearTabSession();

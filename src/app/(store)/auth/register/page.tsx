@@ -7,6 +7,7 @@ import Link from 'next/link';
 import Input from '@/components/ui/Input';
 import SafeImage from '@/components/ui/SafeImage';
 import Logo from '@/components/brand/Logo';
+import { markTabSession, clearTabSession } from '@/lib/tabAuth';
 import toast from 'react-hot-toast';
 
 export default function RegisterPage() {
@@ -38,9 +39,20 @@ export default function RegisterPage() {
         setLoading(false);
         return;
       }
-      await signIn('credentials', { email: form.email, password: form.password, redirect: false });
+      const signInRes = await signIn('credentials', {
+        email: form.email.trim().toLowerCase(),
+        password: form.password,
+        redirect: false,
+      });
+      if (!signInRes || signInRes.error || signInRes.ok === false) {
+        toast.success('Account created! Please sign in.');
+        router.push('/auth/login');
+        return;
+      }
+      clearTabSession();
+      markTabSession('customer', form.email.trim().toLowerCase(), form.name.trim());
       toast.success('Account created!');
-      router.push('/account');
+      window.location.replace('/account');
     } catch {
       toast.error('Failed to register');
     } finally {
