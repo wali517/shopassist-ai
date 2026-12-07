@@ -89,30 +89,17 @@ export default function HeroBanner() {
           <button
             onClick={prev}
             aria-label="Previous slide"
-            className="hidden md:flex absolute left-6 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-white/15 hover:bg-white/30 backdrop-blur-sm text-white items-center justify-center transition-colors cursor-pointer"
+            className="hidden md:flex absolute left-5 top-1/2 -translate-y-1/2 z-20 w-9 h-9 text-white/90 hover:text-white items-center justify-center transition-colors cursor-pointer"
           >
-            <ChevronLeft size={20} />
+            <ChevronLeft size={22} />
           </button>
           <button
             onClick={next}
             aria-label="Next slide"
-            className="hidden md:flex absolute right-6 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-white/15 hover:bg-white/30 backdrop-blur-sm text-white items-center justify-center transition-colors cursor-pointer"
+            className="hidden md:flex absolute right-5 top-1/2 -translate-y-1/2 z-20 w-9 h-9 text-white/90 hover:text-white items-center justify-center transition-colors cursor-pointer"
           >
-            <ChevronRight size={20} />
+            <ChevronRight size={22} />
           </button>
-
-          <div className="hidden md:flex absolute bottom-6 left-1/2 -translate-x-1/2 z-20 items-center gap-2">
-            {slides.map((s, i) => (
-              <button
-                key={s.id}
-                onClick={() => setIdx(i)}
-                aria-label={`Slide ${i + 1}`}
-                className={`h-[3px] transition-all duration-300 cursor-pointer ${
-                  i === activeIdx ? 'w-10 bg-white' : 'w-5 bg-white/40 hover:bg-white/70'
-                }`}
-              />
-            ))}
-          </div>
         </>
       )}
     </section>

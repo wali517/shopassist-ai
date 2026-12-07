@@ -127,10 +127,13 @@ export default function StoreHomeClient({
       <HeroBanner />
 
       {newInCards.length > 0 && (
-        <section className="w-full py-[56px] md:py-[72px] pl-4 md:pl-[36px] bg-white overflow-hidden">
+        <section className="w-full py-10 md:py-14 pl-4 md:pl-[36px] bg-white overflow-hidden">
           <div className="flex flex-col lg:flex-row lg:items-center gap-8 lg:gap-0">
             <div className="w-full lg:w-[28%] lg:pr-8 shrink-0">
-              <h2 className="text-[28px] md:text-[32px] font-semibold uppercase tracking-[1px] leading-[1.2] text-black mb-4">
+              <p className="text-[11px] md:text-[12px] font-medium uppercase tracking-[0.14em] text-[#565656] mb-1.5">
+                450+ ITEMS
+              </p>
+              <h2 className="text-[32px] md:text-[45px] font-medium uppercase tracking-[1px] leading-[1.15] text-black mb-4">
                 NEW IN
               </h2>
               <p className="text-[13px] md:text-[14px] leading-[1.6] text-[#222222] max-w-[360px] mb-5">
@@ -148,13 +151,13 @@ export default function StoreHomeClient({
               <div
                 ref={newInTrackRef}
                 onScroll={handleNewInScroll}
-                className="flex gap-0 overflow-x-auto scrollbar-hide snap-x snap-mandatory scroll-smooth"
+                className="flex gap-[2px] overflow-x-auto scrollbar-hide snap-x snap-mandatory scroll-smooth"
               >
                 {newInCards.map((card) => (
                   <Link
                     key={card.label}
                     href={card.href}
-                    className="group shrink-0 w-[43%] sm:w-[36%] lg:w-1/3 snap-start block"
+                    className="group shrink-0 w-[45%] sm:w-[36%] lg:w-1/3 snap-start block"
                   >
                     <div className="aspect-[483/597] bg-[#f5f5f5] overflow-hidden">
                       <SafeImage
@@ -164,7 +167,7 @@ export default function StoreHomeClient({
                         loading="lazy"
                       />
                     </div>
-                    <p className="py-3.5 px-2 text-center text-[13px] md:text-[17px] font-semibold uppercase tracking-[1px] text-black leading-tight">
+                    <p className="py-3.5 px-2 text-center text-[13px] md:text-[18px] font-semibold uppercase tracking-[0.5px] text-black leading-tight">
                       {card.label}
                     </p>
                   </Link>
@@ -188,7 +191,7 @@ export default function StoreHomeClient({
       {activeVertical && (
         <section className="w-full bg-white relative overflow-hidden">
           <div className="grid grid-cols-1 lg:grid-cols-12 items-center">
-            <div className="lg:col-span-8 h-[460px] sm:h-[560px] lg:h-[734px] bg-[#f5f5f5] overflow-hidden relative">
+            <div className="lg:col-span-8 h-[460px] sm:h-[540px] lg:h-[662px] bg-[#f5f5f5] overflow-hidden relative">
               <SafeImage
                 src={isMobile ? activeVertical.mobileImage : activeVertical.image}
                 alt={activeVertical.title}
@@ -253,30 +256,29 @@ export default function StoreHomeClient({
             </div>
           </div>
 
-          <div className="flex lg:hidden justify-center gap-2 pb-6">
+          <div className="flex lg:hidden justify-center items-center gap-2 pb-6">
             {verticalShowcase.map((item, i) => (
               <button
                 key={item.id}
                 onClick={() => setVerticalIdx(i)}
-                className={`px-3 py-1 rounded-full text-[11px] font-semibold uppercase tracking-wider cursor-pointer ${
-                  i === verticalIdx ? 'bg-black text-white' : 'bg-[#f3f3f3] text-[#555555]'
+                aria-label={item.title}
+                className={`rounded-full transition-all cursor-pointer ${
+                  i === verticalIdx ? 'w-2.5 h-2.5 bg-black' : 'w-2 h-2 bg-[#cac4d0]'
                 }`}
-              >
-                {item.title}
-              </button>
+              />
             ))}
           </div>
         </section>
       )}
 
       {trendGrid.length > 0 && (
-        <section className="w-full pt-[48px] md:pt-[72px] bg-white">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-0">
+        <section className="w-full pt-0 bg-white">
+          <div className="grid grid-cols-2 gap-0">
             {trendGrid.map((tile) => (
               <Link
                 key={tile.title}
                 href={tile.href}
-                className="group relative aspect-[720/745] overflow-hidden bg-[#f5f5f5] block"
+                className="group relative aspect-[195/273] sm:aspect-[797/831] overflow-hidden bg-[#f5f5f5] block"
               >
                 <SafeImage
                   src={tile.image}
@@ -284,13 +286,13 @@ export default function StoreHomeClient({
                   className="w-full h-full object-cover object-top transition-transform duration-700 group-hover:scale-105"
                   loading="lazy"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-white text-center px-4">
-                  <h3 className="hero-text-shadow text-[22px] md:text-[32px] font-semibold uppercase tracking-[0.08em]">
+                <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-transparent" />
+                <div className="absolute inset-0 flex flex-col items-start justify-end text-white text-left p-3.5 sm:p-6 md:p-8">
+                  <h3 className="hero-text-shadow text-[14px] sm:text-[22px] md:text-[27px] font-semibold uppercase tracking-[0.04em] leading-tight">
                     {tile.title}
                   </h3>
-                  <span className="mt-2 inline-flex items-center gap-1.5 text-[12px] md:text-[13px] font-medium uppercase tracking-[0.14em] border-b border-white pb-0.5">
-                    SHOP THE TREND <ChevronRight size={14} />
+                  <span className="mt-1.5 inline-flex items-center gap-1 text-[10px] sm:text-[12px] md:text-[13px] font-normal uppercase tracking-[0.1em] border-b border-white pb-0.5">
+                    SHOP THE TREND <ChevronRight size={13} />
                   </span>
                 </div>
               </Link>
@@ -378,22 +380,11 @@ export default function StoreHomeClient({
           </div>
 
           <div className="flex flex-col lg:flex-row w-full">
-            <div className="w-full lg:w-[25%] min-h-[200px] lg:min-h-[295px] bg-[#F9F9F9] flex flex-col items-center justify-center relative px-10 py-8 text-center">
-              <button
-                onClick={() =>
-                  setInspoIdx(
-                    (i) => (i - 1 + inspirationLooks.length) % inspirationLooks.length
-                  )
-                }
-                aria-label="Previous look"
-                className="absolute left-3 top-1/2 -translate-y-1/2 p-1.5 text-[#565656] hover:text-black cursor-pointer"
-              >
-                <ChevronDown size={18} />
-              </button>
+            <div className="w-full lg:w-[25%] min-h-[200px] lg:min-h-[295px] bg-[#F9F9F9] flex flex-col items-center justify-center relative px-8 py-10 text-center">
               <button
                 onClick={() => setInspoIdx((i) => (i + 1) % inspirationLooks.length)}
                 aria-label="Next look"
-                className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-[#565656] hover:text-black cursor-pointer"
+                className="p-1.5 text-[#565656] hover:text-black cursor-pointer mb-2"
               >
                 <ChevronUp size={18} />
               </button>
@@ -407,6 +398,18 @@ export default function StoreHomeClient({
               >
                 {currentInspo.handle}
               </Link>
+
+              <button
+                onClick={() =>
+                  setInspoIdx(
+                    (i) => (i - 1 + inspirationLooks.length) % inspirationLooks.length
+                  )
+                }
+                aria-label="Previous look"
+                className="p-1.5 text-[#565656] hover:text-black cursor-pointer mt-2"
+              >
+                <ChevronDown size={18} />
+              </button>
             </div>
 
             <div className="w-full lg:w-[75%] grid grid-cols-2 md:grid-cols-4 gap-[2px]">
