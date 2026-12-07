@@ -595,6 +595,53 @@ export {
 };
 export type { OrderTimeHint };
 
+function getGuestVerificationEmailFromContext(
+  rawMsg: string,
+  history?: ChatHistoryItem[]
+): string | undefined {
+  return (
+    extractEmailAddress(rawMsg) ||
+    [...(history || [])]
+      .reverse()
+      .filter((h) => h.role === 'user')
+      .map((h) => extractEmailAddress(h.content))
+      .find(Boolean) ||
+    undefined
+  );
+}
+
+function buildOrderVerificationFailureResult(params: {
+  access: 'verify_email' | 'unauthorized';
+  orderNumber: string;
+  intent: string;
+  sources: AISource[];
+  actionsTaken: string[];
+}): AIProcessResult {
+  const { access, orderNumber, intent, sources, actionsTaken } = params;
+  if (access === 'verify_email') {
+    actionsTaken.push('awaiting_order_verification_email');
+    return {
+      reply: `To protect your privacy, please share the **email address** used when placing Order **${orderNumber}** (or [sign in](/auth/login) to your account) before I can share or update any order details.`,
+      intent,
+      sources,
+      actionsTaken,
+      followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
+      escalated: false,
+      resolved: false,
+    };
+  }
+  actionsTaken.push(`unauthorized_order_lookup:${orderNumber}`);
+  return {
+    reply: `For your security, I cannot access Order **${orderNumber}** because it does not match your signed-in account or verified email. Please sign in with the account used to place the order or verify on the [Track Order](/track-order) page.`,
+    intent,
+    sources,
+    actionsTaken,
+    followUpSuggestions: ['How can I track my order?', 'Talk to support specialist'],
+    escalated: false,
+    resolved: false,
+  };
+}
+
 type AuthorizedOrderToolResult =
   | { kind: 'ok'; order: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>; toolName: 'get_order_tracking' | 'get_order_details' }
   | { kind: 'multiple'; orders: NonNullable<Awaited<ReturnType<typeof lookupOrder>>>[]; toolName: 'get_order_tracking' | 'get_order_details' }
@@ -2651,7 +2698,19 @@ export async function processAIChat(params: {
 
   // --- HANDLE EXPLICIT ESCALATION ---
   if (wantsHuman) {
-    const order = await lookupOrder(activeOrderContext, params.userId, params.userEmail);
+    const rawOrder = await lookupOrder(activeOrderContext, params.userId, params.userEmail);
+    const guestVerificationEmail = getGuestVerificationEmailFromContext(rawMsg, params.history);
+    const orderAccess = rawOrder
+      ? verifyOrderOwnership({
+          orderUserId: rawOrder.user ? String(rawOrder.user) : null,
+          orderGuestEmail: rawOrder.guestEmail,
+          orderShippingEmail: rawOrder.shippingAddress?.email,
+          sessionUserId: params.userId,
+          sessionEmail: params.userEmail,
+          guestVerificationEmail,
+        })
+      : 'unauthorized';
+    const order = orderAccess === 'authorized' ? rawOrder : null;
     const providedEmail = extractEmailAddress(rawMsg);
     const supportAddr = (liveCtx.settings?.supportEmail || 'wecare@shopassistai.com').toLowerCase();
     const candidateEmail =
@@ -2756,6 +2815,28 @@ export async function processAIChat(params: {
       };
     }
 
+    const returnOrderDoc = await lookupOrder(targetOrderNum, params.userId, params.userEmail);
+    if (returnOrderDoc) {
+      const guestVerificationEmail = getGuestVerificationEmailFromContext(rawMsg, params.history);
+      const access = verifyOrderOwnership({
+        orderUserId: returnOrderDoc.user ? String(returnOrderDoc.user) : null,
+        orderGuestEmail: returnOrderDoc.guestEmail,
+        orderShippingEmail: returnOrderDoc.shippingAddress?.email,
+        sessionUserId: params.userId,
+        sessionEmail: params.userEmail,
+        guestVerificationEmail,
+      });
+      if (access !== 'authorized') {
+        return buildOrderVerificationFailureResult({
+          access,
+          orderNumber: returnOrderDoc.orderNumber,
+          intent: 'return_request',
+          sources,
+          actionsTaken,
+        });
+      }
+    }
+
     const result = await createReturnWorkflow({
       orderNumber: targetOrderNum,
       reason: msg,
@@ -2816,6 +2897,25 @@ export async function processAIChat(params: {
         escalated: false,
         resolved: false,
       };
+    }
+
+    const addrGuestEmail = getGuestVerificationEmailFromContext(rawMsg, params.history);
+    const addrAccess = verifyOrderOwnership({
+      orderUserId: order.user ? String(order.user) : null,
+      orderGuestEmail: order.guestEmail,
+      orderShippingEmail: order.shippingAddress?.email,
+      sessionUserId: params.userId,
+      sessionEmail: params.userEmail,
+      guestVerificationEmail: addrGuestEmail,
+    });
+    if (addrAccess !== 'authorized') {
+      return buildOrderVerificationFailureResult({
+        access: addrAccess,
+        orderNumber: order.orderNumber,
+        intent: 'shipping_policy',
+        sources,
+        actionsTaken,
+      });
     }
 
     if (['pending', 'confirmed'].includes(order.status)) {
@@ -2977,6 +3077,25 @@ export async function processAIChat(params: {
         escalated: false,
         resolved: false,
       };
+    }
+
+    const cancelGuestEmail = getGuestVerificationEmailFromContext(rawMsg, params.history);
+    const cancelAccess = verifyOrderOwnership({
+      orderUserId: orderDoc.user ? String(orderDoc.user) : null,
+      orderGuestEmail: orderDoc.guestEmail,
+      orderShippingEmail: orderDoc.shippingAddress?.email,
+      sessionUserId: params.userId,
+      sessionEmail: params.userEmail,
+      guestVerificationEmail: cancelGuestEmail,
+    });
+    if (cancelAccess !== 'authorized') {
+      return buildOrderVerificationFailureResult({
+        access: cancelAccess,
+        orderNumber: orderDoc.orderNumber,
+        intent: 'order_tracking',
+        sources: [{ type: 'policy', title: 'Order Tracking & Cancellation', url: '/track-order' }],
+        actionsTaken,
+      });
     }
 
     if (orderDoc.status === 'cancelled' || orderDoc.status === 'refunded') {
@@ -3338,7 +3457,18 @@ export async function processAIChat(params: {
 
   if (wantsPaymentInfo) {
     const orderForPayment = await lookupOrder(activeOrderContext, params.userId, params.userEmail);
-    if (orderForPayment) {
+    const paymentGuestEmail = getGuestVerificationEmailFromContext(rawMsg, params.history);
+    const paymentAccess = orderForPayment
+      ? verifyOrderOwnership({
+          orderUserId: orderForPayment.user ? String(orderForPayment.user) : null,
+          orderGuestEmail: orderForPayment.guestEmail,
+          orderShippingEmail: orderForPayment.shippingAddress?.email,
+          sessionUserId: params.userId,
+          sessionEmail: params.userEmail,
+          guestVerificationEmail: paymentGuestEmail,
+        })
+      : 'unauthorized';
+    if (orderForPayment && paymentAccess === 'authorized') {
       const latestRet = await Return.findOne({ order: orderForPayment._id }).sort({ createdAt: -1 }).lean();
       const retLabel = latestRet
         ? latestRet.status === 'refunded'
@@ -3357,6 +3487,14 @@ export async function processAIChat(params: {
             ? `\n• **Refund Request:** ${latestRet.returnNumber} (${retLabel}) — $${latestRet.refundAmount.toLocaleString()}`
             : ''
         }`
+      );
+    } else if (orderForPayment && paymentAccess === 'verify_email') {
+      infoSections.push(
+        `To protect your privacy, please share the **email address** used when placing Order **${orderForPayment.orderNumber}** (or sign in to your account) so I can check its payment and refund status.`
+      );
+    } else if (orderForPayment && paymentAccess === 'unauthorized') {
+      infoSections.push(
+        `For your security, I cannot display payment details for Order **${orderForPayment.orderNumber}** because it does not match your signed-in account or verified email.`
       );
     } else {
       infoSections.push(

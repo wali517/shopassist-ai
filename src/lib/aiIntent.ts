@@ -171,9 +171,9 @@ export function verifyOrderOwnership(params: {
     return 'unauthorized';
   }
 
-  // Unauthenticated guest: require email verification matching the order's email (same as /api/orders/track)
+  // Unauthenticated guest: order number alone NEVER authorizes access
   if (!guestEmail && !shipEmail) {
-    return orderUid ? 'unauthorized' : 'authorized';
+    return 'unauthorized';
   }
   if (!vEmail) return 'verify_email';
   if (vEmail === guestEmail || vEmail === shipEmail) return 'authorized';

@@ -137,6 +137,17 @@ test('enforces strict order ownership for authenticated users and email verifica
     }),
     'authorized'
   );
+  // Order number alone must never authorize access even if no email is on file
+  assert.equal(
+    verifyOrderOwnership({
+      orderUserId: null,
+      orderGuestEmail: null,
+      orderShippingEmail: null,
+      sessionUserId: null,
+      guestVerificationEmail: null,
+    }),
+    'unauthorized'
+  );
   assert.equal(
     isOrderStatusOrTrackingIntent('guest@example.com', { hasTrackingFollowUpContext: true }),
     true
