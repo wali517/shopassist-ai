@@ -100,8 +100,8 @@ export async function GET(request: NextRequest) {
       andConditions.length === 0
         ? {}
         : andConditions.length === 1
-        ? andConditions[0]
-        : { $and: andConditions };
+          ? andConditions[0]
+          : { $and: andConditions };
 
     const skip = (page - 1) * limit;
 
@@ -237,8 +237,13 @@ export async function POST(request: NextRequest) {
       orderNumberContext: orderNumberContext || aiSession.orderNumberContext,
       currentProductSlug: typeof currentProductSlug === 'string' ? currentProductSlug : undefined,
       pendingOrder: aiSession.pendingOrder || null,
+      verifiedGuestEmail: !effectiveUserId ? aiSession.guestEmail || undefined : undefined,
       history,
     });
+
+    if (result.verifiedGuestEmail && !effectiveUserId) {
+      aiSession.guestEmail = result.verifiedGuestEmail;
+    }
 
     if (result.pendingOrder) {
       aiSession.pendingOrder = result.pendingOrder;
@@ -294,6 +299,7 @@ export async function POST(request: NextRequest) {
 
     const clientResult = { ...result };
     delete clientResult.pendingOrder;
+    delete clientResult.verifiedGuestEmail;
 
     return NextResponse.json({
       success: true,

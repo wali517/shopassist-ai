@@ -72,6 +72,7 @@ export interface AIProcessResult {
   ticketNumber?: string;
   followUpSuggestions?: string[];
   pendingOrder?: IPendingOrderDraft | null;
+  verifiedGuestEmail?: string;
   escalated: boolean;
   resolved: boolean;
 }
@@ -597,7 +598,8 @@ export type { OrderTimeHint };
 
 function getGuestVerificationEmailFromContext(
   rawMsg: string,
-  history?: ChatHistoryItem[]
+  history?: ChatHistoryItem[],
+  persistedVerifiedEmail?: string
 ): string | undefined {
   return (
     extractEmailAddress(rawMsg) ||
@@ -606,6 +608,7 @@ function getGuestVerificationEmailFromContext(
       .filter((h) => h.role === 'user')
       .map((h) => extractEmailAddress(h.content))
       .find(Boolean) ||
+    persistedVerifiedEmail ||
     undefined
   );
 }
@@ -691,12 +694,12 @@ async function executeAuthorizedOrderTool(params: {
 
   const baseFilter = userEmail
     ? {
-        $or: [
-          { user: userId },
-          { guestEmail: userEmail.toLowerCase() },
-          { 'shippingAddress.email': userEmail.toLowerCase() },
-        ],
-      }
+      $or: [
+        { user: userId },
+        { guestEmail: userEmail.toLowerCase() },
+        { 'shippingAddress.email': userEmail.toLowerCase() },
+      ],
+    }
     : { user: userId };
 
   const customerOrders = await Order.find(baseFilter)
@@ -2194,6 +2197,7 @@ export async function processAIChat(params: {
   orderNumberContext?: string;
   currentProductSlug?: string;
   pendingOrder?: IPendingOrderDraft | null;
+  verifiedGuestEmail?: string;
   history?: ChatHistoryItem[];
 }): Promise<AIProcessResult> {
   const rawMsg = params.message.trim();
@@ -2218,14 +2222,29 @@ export async function processAIChat(params: {
       resolvedOrderExists = true;
     }
   }
-  const activeOrderContext = detectedOrderNumber || params.orderNumberContext || null;
-  const activePageProduct = params.currentProductSlug
-    ? liveCtx.products.find((p) => p.slug === params.currentProductSlug) || null
-    : null;
-
   const historyList = params.history || [];
   const lastAssistant = [...historyList].reverse().find((m) => m.role === 'assistant');
   const lastActions = lastAssistant?.actionsTaken || [];
+
+  const isContextualOrderReference =
+    /\b(it|its|this order|that order|same order|this one|that one)\b/i.test(lower) ||
+    lastActions.some(
+      (a) =>
+        a === 'awaiting_order_for_tracking' ||
+        a === 'awaiting_order_selection' ||
+        a === 'awaiting_order_for_cancel' ||
+        a === 'awaiting_order_for_return' ||
+        a === 'awaiting_order_for_address' ||
+        a === 'awaiting_new_address' ||
+        a === 'awaiting_order_verification_email' ||
+        a.startsWith('awaiting_order_intent:')
+    );
+
+  const activeOrderContext =
+    detectedOrderNumber || (isContextualOrderReference ? params.orderNumberContext : null) || null;
+  const activePageProduct = params.currentProductSlug
+    ? liveCtx.products.find((p) => p.slug === params.currentProductSlug) || null
+    : null;
 
   const isBareOrderCode =
     Boolean(detectedOrderNumber) &&
@@ -2289,6 +2308,11 @@ export async function processAIChat(params: {
   const awaitingTicketEmail =
     lastActions.includes('awaiting_email_for_ticket') && Boolean(extractEmailAddress(rawMsg));
 
+  const awaitingOrderVerificationEmail =
+    (lastActions.includes('awaiting_order_verification_email') ||
+      lastActions.includes('awaiting_order_for_tracking')) &&
+    Boolean(extractEmailAddress(rawMsg));
+
   // 1. Explicit Escalation / Complicated Case / Human Agent Request
   const wantsHuman =
     awaitingTicketEmail ||
@@ -2313,6 +2337,7 @@ export async function processAIChat(params: {
     !isAskingReturnPolicy &&
     !wantsHuman &&
     (awaitingReturnOrder ||
+      (awaitingOrderVerificationEmail && sequenceOrderIntent === 'return') ||
       (Boolean(detectedOrderNumber) && /\b(return|refund|exchange|send back|money back)\b/i.test(lower)) ||
       /\b(i want (?:to return|a refund|an exchange)|i'd like (?:to return|a refund|an exchange)|need (?:to return|a refund|an exchange)|return my order|exchange my order|initiate (?:a )?return|start (?:a )?return|request (?:a )?(?:return|refund|exchange)|process (?:a )?(?:return|refund|exchange)|refund my order|send back my order|order wapis|wapis karna|return karna|return karni|exchange karna|refund chahiye)\b/i.test(
         lower
@@ -2329,6 +2354,7 @@ export async function processAIChat(params: {
 
   const wantsAddressChange =
     awaitingAddressOrder ||
+    (awaitingOrderVerificationEmail && sequenceOrderIntent === 'address') ||
     awaitingNewAddress ||
     /\b(change|update|modify|edit).*(delivery address|shipping address|my address|order address)\b/i.test(lower);
 
@@ -2346,6 +2372,7 @@ export async function processAIChat(params: {
     !isAskingCancelPolicy &&
     !wantsHuman &&
     (awaitingCancelOrder ||
+      (awaitingOrderVerificationEmail && sequenceOrderIntent === 'cancel') ||
       (Boolean(detectedOrderNumber) && /\bcancel\b/i.test(lower)) ||
       /\b(cancel my order|cancel this order|cancel the order|i want to cancel|i'd like to cancel|please cancel.*order)\b/i.test(
         lower
@@ -2699,16 +2726,20 @@ export async function processAIChat(params: {
   // --- HANDLE EXPLICIT ESCALATION ---
   if (wantsHuman) {
     const rawOrder = await lookupOrder(activeOrderContext, params.userId, params.userEmail);
-    const guestVerificationEmail = getGuestVerificationEmailFromContext(rawMsg, params.history);
+    const guestVerificationEmail = getGuestVerificationEmailFromContext(
+      rawMsg,
+      params.history,
+      params.verifiedGuestEmail
+    );
     const orderAccess = rawOrder
       ? verifyOrderOwnership({
-          orderUserId: rawOrder.user ? String(rawOrder.user) : null,
-          orderGuestEmail: rawOrder.guestEmail,
-          orderShippingEmail: rawOrder.shippingAddress?.email,
-          sessionUserId: params.userId,
-          sessionEmail: params.userEmail,
-          guestVerificationEmail,
-        })
+        orderUserId: rawOrder.user ? String(rawOrder.user) : null,
+        orderGuestEmail: rawOrder.guestEmail,
+        orderShippingEmail: rawOrder.shippingAddress?.email,
+        sessionUserId: params.userId,
+        sessionEmail: params.userEmail,
+        guestVerificationEmail,
+      })
       : 'unauthorized';
     const order = orderAccess === 'authorized' ? rawOrder : null;
     const providedEmail = extractEmailAddress(rawMsg);
@@ -2816,15 +2847,19 @@ export async function processAIChat(params: {
     }
 
     const returnOrderDoc = await lookupOrder(targetOrderNum, params.userId, params.userEmail);
+    const returnGuestEmail = getGuestVerificationEmailFromContext(
+      rawMsg,
+      params.history,
+      params.verifiedGuestEmail
+    );
     if (returnOrderDoc) {
-      const guestVerificationEmail = getGuestVerificationEmailFromContext(rawMsg, params.history);
       const access = verifyOrderOwnership({
         orderUserId: returnOrderDoc.user ? String(returnOrderDoc.user) : null,
         orderGuestEmail: returnOrderDoc.guestEmail,
         orderShippingEmail: returnOrderDoc.shippingAddress?.email,
         sessionUserId: params.userId,
         sessionEmail: params.userEmail,
-        guestVerificationEmail,
+        guestVerificationEmail: returnGuestEmail,
       });
       if (access !== 'authorized') {
         return buildOrderVerificationFailureResult({
@@ -2860,6 +2895,7 @@ export async function processAIChat(params: {
       sources,
       actionsTaken,
       returnData: result.returnData,
+      verifiedGuestEmail: !params.userId ? returnGuestEmail : undefined,
       followUpSuggestions: result.eligible
         ? ['Track another order', 'Browse Ready to Wear', 'View Return Policy']
         : ['Talk to support specialist', 'Track my order', 'View Return Policy'],
@@ -2899,7 +2935,11 @@ export async function processAIChat(params: {
       };
     }
 
-    const addrGuestEmail = getGuestVerificationEmailFromContext(rawMsg, params.history);
+    const addrGuestEmail = getGuestVerificationEmailFromContext(
+      rawMsg,
+      params.history,
+      params.verifiedGuestEmail
+    );
     const addrAccess = verifyOrderOwnership({
       orderUserId: order.user ? String(order.user) : null,
       orderGuestEmail: order.guestEmail,
@@ -3079,7 +3119,11 @@ export async function processAIChat(params: {
       };
     }
 
-    const cancelGuestEmail = getGuestVerificationEmailFromContext(rawMsg, params.history);
+    const cancelGuestEmail = getGuestVerificationEmailFromContext(
+      rawMsg,
+      params.history,
+      params.verifiedGuestEmail
+    );
     const cancelAccess = verifyOrderOwnership({
       orderUserId: orderDoc.user ? String(orderDoc.user) : null,
       orderGuestEmail: orderDoc.guestEmail,
@@ -3276,14 +3320,11 @@ export async function processAIChat(params: {
       lower
     );
     const { timeHint, selectionIndex } = extractOrderTimeAndSelectionHints(msg);
-    const guestVerificationEmail =
-      extractEmailAddress(rawMsg) ||
-      [...(params.history || [])]
-        .reverse()
-        .filter((h) => h.role === 'user')
-        .map((h) => extractEmailAddress(h.content))
-        .find(Boolean) ||
-      undefined;
+    const guestVerificationEmail = getGuestVerificationEmailFromContext(
+      rawMsg,
+      params.history,
+      params.verifiedGuestEmail
+    );
 
     const toolResult = await executeAuthorizedOrderTool({
       toolName: selectOrderToolName(msg),
@@ -3296,12 +3337,16 @@ export async function processAIChat(params: {
       preferActive,
     });
 
-    return buildOrderToolChatResult({
+    const toolChatRes = buildOrderToolChatResult({
       toolResult,
       sources,
       actionsTaken,
       queryContext: activeOrderContext,
     });
+    if (toolResult.kind === 'ok' && !params.userId && guestVerificationEmail) {
+      toolChatRes.verifiedGuestEmail = guestVerificationEmail;
+    }
+    return toolChatRes;
   }
 
   // --- PREPARE PRODUCT & POLICY MATCHES ---
@@ -3318,14 +3363,14 @@ export async function processAIChat(params: {
         : params.history
     )
     : {
-        matches: [],
-        exactFollowUpMatch: null,
-        specificSearchMissed: false,
-        budget: {},
-        saleRequested: false,
-        wantsCheapest: false,
-        wantsMostExpensive: false,
-      };
+      matches: [],
+      exactFollowUpMatch: null,
+      specificSearchMissed: false,
+      budget: {},
+      saleRequested: false,
+      wantsCheapest: false,
+      wantsMostExpensive: false,
+    };
 
   const matchedPolicies = isWebsiteRelated ? await matchPoliciesFromDB(msg) : [];
   const budget = catalogResult.budget.max;
@@ -3340,7 +3385,7 @@ export async function processAIChat(params: {
   // A. Direct follow-up about previously shown/mentioned product(s) ("what sizes does it come in?" / "what is their price?")
   const pluralHistoryProds =
     /\b(their|them|these|those)\b/i.test(lower) &&
-    /\b(price|cost|size|sizes|color|colors|stock|available|availability)\b/i.test(lower)
+      /\b(price|cost|size|sizes|color|colors|stock|available|availability)\b/i.test(lower)
       ? resolveReferencedProductsFromHistory(liveCtx.products, params.history)
       : [];
 
@@ -3457,16 +3502,20 @@ export async function processAIChat(params: {
 
   if (wantsPaymentInfo) {
     const orderForPayment = await lookupOrder(activeOrderContext, params.userId, params.userEmail);
-    const paymentGuestEmail = getGuestVerificationEmailFromContext(rawMsg, params.history);
+    const paymentGuestEmail = getGuestVerificationEmailFromContext(
+      rawMsg,
+      params.history,
+      params.verifiedGuestEmail
+    );
     const paymentAccess = orderForPayment
       ? verifyOrderOwnership({
-          orderUserId: orderForPayment.user ? String(orderForPayment.user) : null,
-          orderGuestEmail: orderForPayment.guestEmail,
-          orderShippingEmail: orderForPayment.shippingAddress?.email,
-          sessionUserId: params.userId,
-          sessionEmail: params.userEmail,
-          guestVerificationEmail: paymentGuestEmail,
-        })
+        orderUserId: orderForPayment.user ? String(orderForPayment.user) : null,
+        orderGuestEmail: orderForPayment.guestEmail,
+        orderShippingEmail: orderForPayment.shippingAddress?.email,
+        sessionUserId: params.userId,
+        sessionEmail: params.userEmail,
+        guestVerificationEmail: paymentGuestEmail,
+      })
       : 'unauthorized';
     if (orderForPayment && paymentAccess === 'authorized') {
       const latestRet = await Return.findOne({ order: orderForPayment._id }).sort({ createdAt: -1 }).lean();
@@ -3482,10 +3531,9 @@ export async function processAIChat(params: {
                 : latestRet.status.toUpperCase()
         : null;
       infoSections.push(
-        `**Payment & Refund Status for Order ${orderForPayment.orderNumber}:**\n• **Order Status:** ${orderForPayment.status.toUpperCase()}\n• **Payment Status:** ${orderForPayment.paymentStatus.toUpperCase()}\n• **Order Total:** $${orderForPayment.total.toLocaleString()}${
-          latestRet
-            ? `\n• **Refund Request:** ${latestRet.returnNumber} (${retLabel}) — $${latestRet.refundAmount.toLocaleString()}`
-            : ''
+        `**Payment & Refund Status for Order ${orderForPayment.orderNumber}:**\n• **Order Status:** ${orderForPayment.status.toUpperCase()}\n• **Payment Status:** ${orderForPayment.paymentStatus.toUpperCase()}\n• **Order Total:** $${orderForPayment.total.toLocaleString()}${latestRet
+          ? `\n• **Refund Request:** ${latestRet.returnNumber} (${retLabel}) — $${latestRet.refundAmount.toLocaleString()}`
+          : ''
         }`
       );
     } else if (orderForPayment && paymentAccess === 'verify_email') {
@@ -3718,20 +3766,20 @@ export async function processAIChat(params: {
         apiKey: configuredAiKey,
         ...(isOpenRouter
           ? {
-              baseURL: 'https://openrouter.ai/api/v1',
-              defaultHeaders: {
-                'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000',
-                'X-Title': storeName,
-              },
-            }
+            baseURL: 'https://openrouter.ai/api/v1',
+            defaultHeaders: {
+              'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000',
+              'X-Title': storeName,
+            },
+          }
           : {}),
       });
 
       const verifiedPoliciesNote =
         matchedPolicies.length > 0
           ? `VERIFIED STORE POLICIES FOR THIS QUERY:\n${matchedPolicies
-              .map((p) => `- ${p.title} (${p.section}): ${p.summary}`)
-              .join('\n')}`
+            .map((p) => `- ${p.title} (${p.section}): ${p.summary}`)
+            .join('\n')}`
           : '';
 
       const activeProductNote = activePageProduct
