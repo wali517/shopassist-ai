@@ -114,22 +114,6 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function formatEmailSubject(rawSubject: string, storeName: string): string {
-  const cleaned = rawSubject.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
-  const brandSuffix = `| ${storeName}`;
-  if (cleaned.toLowerCase().endsWith(brandSuffix.toLowerCase()) || /\|\s*shopassist ai$/i.test(cleaned)) {
-    return cleaned.replace(/\|\s*shopassist ai$/i, brandSuffix);
-  }
-  return `${cleaned} ${brandSuffix}`;
-}
-
-function formatReadableStatus(status: string): string {
-  return status
-    .replace(/_/g, ' ')
-    .trim()
-    .replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
 export async function sendStoreEmail(params: {
   to: string;
   subject: string;
@@ -141,7 +125,6 @@ export async function sendStoreEmail(params: {
   referenceNumber?: string;
 }) {
   const cfg = await resolveSmtpConfig();
-  const finalSubject = formatEmailSubject(params.subject, cfg.storeName);
   const html = wrapEmailHtml({
     title: params.title,
     subtitle: params.subtitle,
@@ -175,7 +158,7 @@ export async function sendStoreEmail(params: {
           from: fromAddress,
           replyTo: cfg.smtpFrom,
           to: params.to.trim(),
-          subject: finalSubject,
+          subject: params.subject,
           html,
         });
         status = 'sent';
@@ -197,7 +180,7 @@ export async function sendStoreEmail(params: {
   try {
     await EmailLog.create({
       to: params.to,
-      subject: finalSubject,
+      subject: params.subject,
       type: params.type,
       orderNumber: params.orderNumber,
       referenceNumber: params.referenceNumber,
@@ -277,7 +260,7 @@ export async function sendOrderConfirmationEmail(order: {
 
   return sendStoreEmail({
     to: order.email,
-    subject: `Order Confirmed — ${order.orderNumber}`,
+    subject: `Order Confirmed — ${order.orderNumber} | ShopAssist AI`,
     type: 'order_confirmation',
     orderNumber: order.orderNumber,
     title: 'Thank You For Your Order',
@@ -310,24 +293,14 @@ export async function sendOrderTrackingEmail(order: {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
   const isCancelled = order.status === 'cancelled';
   const isDelivered = order.status === 'delivered';
-  const isAddressUpdate = Boolean(order.note && /delivery address updated/i.test(order.note));
-  const statusLabel = formatReadableStatus(order.status);
-  const trackingSubject = isCancelled
-    ? `Order Cancelled — ${order.orderNumber}`
-    : isAddressUpdate
-      ? `Delivery Address Updated — ${order.orderNumber}`
-      : isDelivered
-        ? `Order Delivered — ${order.orderNumber}`
-        : order.status === 'shipped'
-          ? `Order Shipped — ${order.orderNumber}`
-          : `Order Update (${statusLabel}) — ${order.orderNumber}`;
-
   return sendStoreEmail({
     to: order.email,
-    subject: trackingSubject,
+    subject: isCancelled
+      ? `Order Cancelled — ${order.orderNumber} | ShopAssist AI`
+      : `Order Update (${order.status.toUpperCase()}) — ${order.orderNumber} | ShopAssist AI`,
     type: isCancelled ? 'order_cancelled' : isDelivered ? 'order_delivered' : 'order_tracking',
     orderNumber: order.orderNumber,
-    title: isCancelled ? 'Order Cancelled' : `Order Status: ${statusLabel}`,
+    title: isCancelled ? 'Order Cancelled' : `Order Status: ${order.status.replace('_', ' ')}`,
     subtitle: `Update for order ${order.orderNumber}`,
     bodyHtml: `
       <p>Hi ${escapeHtml(order.customerName)},</p>
@@ -350,7 +323,7 @@ export async function sendPaymentFailedEmail(params: {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
   return sendStoreEmail({
     to: params.email,
-    subject: `Payment Issue — Order ${params.orderNumber}`,
+    subject: `Payment Issue — Order ${params.orderNumber} | ShopAssist AI`,
     type: 'payment_failed',
     orderNumber: params.orderNumber,
     title: 'Card Payment Failed',
@@ -373,18 +346,9 @@ export async function sendReturnEmail(params: {
   status: string;
   adminNote?: string;
 }) {
-  const returnSubject =
-    params.status === 'refunded'
-      ? `Refund Processed (${params.returnNumber}) — ${params.orderNumber}`
-      : params.status === 'approved'
-        ? `Return Request Approved (${params.returnNumber}) — ${params.orderNumber}`
-        : params.status === 'pending'
-          ? `Return Request Received (${params.returnNumber}) — ${params.orderNumber}`
-          : `Return Request Update (${params.returnNumber}) — ${params.orderNumber}`;
-
   return sendStoreEmail({
     to: params.email,
-    subject: returnSubject,
+    subject: `Return & Refund Update (${params.returnNumber}) | ShopAssist AI`,
     type: params.status === 'refunded' || params.refundReference ? 'refund_initiated' : 'return_requested',
     orderNumber: params.orderNumber,
     referenceNumber: params.returnNumber,
@@ -411,10 +375,9 @@ export async function sendTicketCreatedEmail(params: {
   message: string;
 }) {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
-  const cleanTicketSubject = params.subject.replace(/[\r\n]+/g, ' ').trim().slice(0, 80);
   return sendStoreEmail({
     to: params.email,
-    subject: `Support Ticket Received [${params.ticketNumber}] — ${cleanTicketSubject}`,
+    subject: `Support Ticket Received [${params.ticketNumber}] — ${params.subject}`,
     type: 'ticket_created',
     referenceNumber: params.ticketNumber,
     title: 'Support Request Received',
@@ -442,10 +405,9 @@ export async function sendTicketReplyEmail(params: {
 }) {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
   const hasReply = Boolean(params.replyMessage && params.replyMessage.trim());
-  const cleanTicketSubject = params.subject.replace(/[\r\n]+/g, ' ').trim().slice(0, 80);
   return sendStoreEmail({
     to: params.email,
-    subject: `Re: ${cleanTicketSubject} [${params.ticketNumber}]`,
+    subject: `Re: ${params.subject} [${params.ticketNumber}] | ShopAssist AI`,
     type: hasReply ? 'ticket_reply' : 'ticket_update',
     referenceNumber: params.ticketNumber,
     title: hasReply ? 'New Reply from Customer Support' : `Ticket Status: ${params.status.replace('_', ' ')}`,
@@ -471,7 +433,7 @@ export async function sendWelcomeEmail(params: { email: string; name: string }) 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
   return sendStoreEmail({
     to: params.email,
-    subject: 'Welcome — Your Account Is Ready',
+    subject: 'Welcome to ShopAssist AI — Your Account Is Ready',
     type: 'welcome',
     title: 'Welcome to ShopAssist AI',
     subtitle: `Hi ${params.name}, your account has been created.`,
@@ -489,7 +451,7 @@ export async function sendNewsletterWelcomeEmail(params: { email: string }) {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
   return sendStoreEmail({
     to: params.email,
-    subject: 'Newsletter Subscribed + WELCOME10 Offer',
+    subject: 'Subscribed to ShopAssist AI Updates + WELCOME10 Offer',
     type: 'newsletter',
     title: 'Newsletter Subscription Confirmed',
     subtitle: 'You are now on our exclusive collections & seasonal updates list.',
@@ -511,7 +473,7 @@ export async function sendAccountSecurityEmail(params: {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
   return sendStoreEmail({
     to: params.email,
-    subject: 'Account Security & Profile Update',
+    subject: 'Account Security & Profile Update | ShopAssist AI',
     type: 'security_alert',
     title: 'Account Updated',
     subtitle: `Hi ${params.name}, a change was saved to your account.`,
@@ -534,7 +496,7 @@ export async function sendPasswordResetEmail(params: {
   const roleLabel = params.role === 'admin' ? 'Admin' : 'Customer';
   return sendStoreEmail({
     to: params.email,
-    subject: `Reset Your ${roleLabel} Password`,
+    subject: 'Reset Your Password | ShopAssist AI',
     type: 'security_alert',
     title: 'Password Reset Request',
     subtitle: `Hi ${params.name}, we received a request to reset your ${roleLabel} account password.`,
