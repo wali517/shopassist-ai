@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import User from '@/lib/models/User';
-import { getAppUrl, sendPasswordResetEmail } from '@/lib/email';
+import { sendPasswordResetEmail } from '@/lib/email';
 
 export async function POST(request: NextRequest) {
   try {
@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
 
     // Use your configured site address, never the Origin header: a forged one would
     // send the reset token to someone else's website
-    const origin = getAppUrl() || request.nextUrl.origin;
+    const origin = process.env.NEXT_PUBLIC_APP_URL || request.nextUrl.origin;
     const resetUrl = `${origin.replace(/\/$/, '')}/auth/reset-password?token=${rawToken}`;
 
     const emailStatus = await sendPasswordResetEmail({
