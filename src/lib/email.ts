@@ -231,12 +231,12 @@ export async function sendStoreEmail(params: {
     const mailHeaders: Record<string, string> =
       params.type === 'newsletter'
         ? {
-            Precedence: 'bulk',
-            'List-Unsubscribe': `<mailto:${effectiveReplyTo}?subject=Unsubscribe>`,
-          }
+          Precedence: 'bulk',
+          'List-Unsubscribe': `<mailto:${effectiveReplyTo}?subject=Unsubscribe>`,
+        }
         : {
-            'X-Auto-Response-Suppress': 'OOF, AutoReply',
-          };
+          'X-Auto-Response-Suppress': 'OOF, AutoReply',
+        };
 
     const maxAttempts = 3;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
