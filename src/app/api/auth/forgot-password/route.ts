@@ -33,10 +33,9 @@ export async function POST(request: NextRequest) {
     user.resetPasswordExpires = new Date(Date.now() + 60 * 60 * 1000);
     await user.save();
 
-    const origin =
-      request.headers.get('origin') ||
-      process.env.NEXT_PUBLIC_APP_URL ||
-      request.nextUrl.origin;
+    // Use your configured site address, never the Origin header: a forged one would
+    // send the reset token to someone else's website
+    const origin = process.env.NEXT_PUBLIC_APP_URL || request.nextUrl.origin;
     const resetUrl = `${origin.replace(/\/$/, '')}/auth/reset-password?token=${rawToken}`;
 
     const emailStatus = await sendPasswordResetEmail({

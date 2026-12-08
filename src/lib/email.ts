@@ -96,7 +96,7 @@ export async function resolveSmtpConfig() {
   const smtpPass = isGmail ? smtpPassRaw.replace(/\s+/g, '') : smtpPassRaw;
   // Never fall back to an address on a domain you may not own
   const smtpFrom =
-    extractEmail(settings?.smtpFrom) ||
+    extractEmail(cleanSmtpValue(settings?.smtpFrom, ['wecare@shopassistai.com'])) ||
     extractEmail(process.env.EMAIL_FROM) ||
     extractEmail(smtpUser);
   // Gmail must send as the logged-in account; other providers use your verified From address
@@ -110,8 +110,9 @@ export async function resolveSmtpConfig() {
     smtpFrom,
     senderAddress,
     storeName: settings?.storeName || 'ShopAssist AI',
-    supportEmail: settings?.supportEmail || senderAddress,
-    supportPhone: settings?.supportPhone || '',
+    // Skip the demo values saved by the database defaults: they are not your real contacts
+    supportEmail: cleanSmtpValue(settings?.supportEmail, ['wecare@shopassistai.com']) || senderAddress,
+    supportPhone: cleanSmtpValue(settings?.supportPhone, ['+1 (212) 555-0194']),
     isReady: Boolean(smtpUser && smtpPass && senderAddress),
   };
 }
