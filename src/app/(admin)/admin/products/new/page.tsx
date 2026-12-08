@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Save } from 'lucide-react';
 import { notifyStoreSync } from '@/lib/sync';
+import AdminImageInput from '@/components/admin/AdminImageInput';
 import toast from 'react-hot-toast';
 
 export default function NewProductPage() {
@@ -232,18 +233,13 @@ export default function NewProductPage() {
           </div>
         </div>
 
-        <div>
-          <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1.5">
-            Image URLs (one per line)
-          </label>
-          <textarea
-            rows={3}
-            value={form.imagesText}
-            onChange={(e) => setForm({ ...form, imagesText: e.target.value })}
-            placeholder="https://example.com/product-image.jpg"
-            className="w-full bg-white border border-[#d4d4d4] rounded-[10px] px-3.5 py-2.5 text-black focus:border-black outline-none"
-          />
-        </div>
+        <AdminImageInput
+          label="Product Images (URLs one per line or Upload)"
+          value={form.imagesText}
+          onChange={(val) => setForm({ ...form, imagesText: val })}
+          multiple
+          placeholder="https://example.com/product-image.jpg"
+        />
 
         <div className="flex flex-wrap gap-6 text-[#333333] text-xs">
           <label className="flex items-center gap-2 cursor-pointer">

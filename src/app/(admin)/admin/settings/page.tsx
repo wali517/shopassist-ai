@@ -6,6 +6,7 @@ import { Save, Mail, Lock, CreditCard, Bot, Store, LayoutTemplate } from 'lucide
 import { notifyStoreSync } from '@/lib/sync';
 import { markTabSession } from '@/lib/tabAuth';
 import AdminPagination from '@/components/admin/AdminPagination';
+import AdminImageInput from '@/components/admin/AdminImageInput';
 import { AdminDetailSkeleton } from '@/components/ui/Skeletons';
 import toast from 'react-hot-toast';
 
@@ -169,16 +170,12 @@ function AdminSettingsContent() {
             </h2>
           </div>
 
-          <div>
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1.5">
-              Store Logo
-            </label>
-            <input
-              value={storefront.logoUrl || '/shopassist-logo.svg'}
-              onChange={(e) => setStorefront({ ...storefront, logoUrl: e.target.value })}
-              className="w-full bg-white border border-[#d4d4d4] rounded-[10px] px-3.5 py-2.5 text-black focus:border-black outline-none"
-            />
-          </div>
+          <AdminImageInput
+            label="Store Logo (URL or Upload)"
+            value={storefront.logoUrl || '/shopassist-logo.svg'}
+            onChange={(val) => setStorefront({ ...storefront, logoUrl: val })}
+            placeholder="/shopassist-logo.svg"
+          />
 
           <div>
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1.5">

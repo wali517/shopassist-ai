@@ -5,6 +5,7 @@ import { Plus, Edit, Trash2, Save, X, ExternalLink } from 'lucide-react';
 import { notifyStoreSync } from '@/lib/sync';
 import ConfirmModal from '@/components/ui/ConfirmModal';
 import AdminPagination from '@/components/admin/AdminPagination';
+import AdminImageInput from '@/components/admin/AdminImageInput';
 import { SkeletonBox } from '@/components/ui/Skeletons';
 import toast from 'react-hot-toast';
 
@@ -230,14 +231,12 @@ export default function AdminCategoriesPage() {
             className="w-full bg-white border border-[#e5e5e5] hover:border-black rounded-[10px] px-3.5 py-2.5 text-black outline-none transition-colors"
           />
         </div>
-        <div>
-          <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1">Image URL</label>
-          <input
-            value={form.image}
-            onChange={(e) => setForm({ ...form, image: e.target.value })}
-            className="w-full bg-white border border-[#e5e5e5] hover:border-black rounded-[10px] px-3.5 py-2.5 text-black outline-none transition-colors"
-          />
-        </div>
+        <AdminImageInput
+          label="Category Image (URL or Upload)"
+          value={form.image}
+          onChange={(val) => setForm({ ...form, image: val })}
+          placeholder="https://example.com/category-image.jpg"
+        />
         <div>
           <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1">Description</label>
           <textarea

@@ -41,9 +41,14 @@ function isPublicUrl(url: string): boolean {
   }
 }
 
-function linkButton(path: string, label: string): string {
+export function getAppUrl(): string {
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '');
-  if (!isPublicUrl(appUrl)) {
+  return isPublicUrl(appUrl) ? appUrl : '';
+}
+
+function linkButton(path: string, label: string): string {
+  const appUrl = getAppUrl();
+  if (!appUrl) {
     console.warn(`Email button "${label}" left out: set NEXT_PUBLIC_APP_URL to your public https URL`);
     return '';
   }
