@@ -86,7 +86,17 @@ export default function AdminImageInput({
           continue;
         }
         const dataUrl = await readFileAsCompressedDataUrl(file);
-        uploadedUrls.push(dataUrl);
+        const res = await fetch('/api/upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dataUrl, filename: file.name }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.success || !json.url) {
+          toast.error(json.error || `Failed to upload ${file.name}`);
+          continue;
+        }
+        uploadedUrls.push(json.url);
       }
 
       if (uploadedUrls.length > 0) {
