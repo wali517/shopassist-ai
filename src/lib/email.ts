@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import type SMTPTransport from 'nodemailer/lib/smtp-transport';
 import connectDB from '@/lib/mongodb';
@@ -5,6 +6,8 @@ import EmailLog, { IEmailLog } from '@/lib/models/EmailLog';
 import StoreSettings from '@/lib/models/StoreSettings';
 
 export type StoreEmailType = IEmailLog['type'];
+
+const BRAND = 'ShopAssist AI';
 
 function escapeHtml(text: string): string {
   return text
@@ -208,6 +211,11 @@ function createTransporter(cfg: { smtpHost: string; smtpPort: number; smtpUser: 
   return nodemailer.createTransport(options);
 }
 
+// Display name shown as the sender. No quotes, commas, line breaks or angle brackets (header-safe).
+function cleanFromName(name: string): string {
+  return name.replace(/[\r\n<>\"',;:@]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 60) || BRAND;
+}
+
 function cleanSubject(subject: string): string {
   return subject.replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 150);
 }
@@ -279,7 +287,12 @@ export async function sendStoreEmail(params: {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         await transporter.sendMail({
-          from: { name: cfg.storeName, address: cfg.senderAddress },
+          from: { name: cleanFromName(cfg.storeName), address: cfg.senderAddress },
+          // Bounce address = the same address as From, so SPF and DMARC line up
+          sender: cfg.senderAddress,
+          envelope: { from: cfg.senderAddress, to: params.to.trim() },
+          // Message-ID on the sender's own domain (a mismatched domain is a spam signal)
+          messageId: `<${crypto.randomUUID()}@${domainOf(cfg.senderAddress)}>`,
           replyTo,
           to: params.to.trim(),
           subject: cleanSubject(params.subject),
@@ -384,7 +397,7 @@ export async function sendOrderConfirmationEmail(order: {
 
   return sendStoreEmail({
     to: order.email,
-    subject: `Order Confirmed — ${order.orderNumber} | ShopAssist AI`,
+    subject: `Your order ${order.orderNumber} is confirmed`,
     type: 'order_confirmation',
     orderNumber: order.orderNumber,
     title: 'Thank You For Your Order',
@@ -419,8 +432,8 @@ export async function sendOrderTrackingEmail(order: {
   return sendStoreEmail({
     to: order.email,
     subject: isCancelled
-      ? `Order Cancelled — ${order.orderNumber} | ShopAssist AI`
-      : `Order update: ${statusLabel} — ${order.orderNumber} | ShopAssist AI`,
+      ? `Your order ${order.orderNumber} has been cancelled`
+      : `Update on your order ${order.orderNumber}: ${statusLabel}`,
     type: isCancelled ? 'order_cancelled' : isDelivered ? 'order_delivered' : 'order_tracking',
     orderNumber: order.orderNumber,
     title: isCancelled ? 'Order Cancelled' : `Order Status: ${statusLabel}`,
@@ -445,7 +458,7 @@ export async function sendPaymentFailedEmail(params: {
 }) {
   return sendStoreEmail({
     to: params.email,
-    subject: `Payment Issue — Order ${params.orderNumber} | ShopAssist AI`,
+    subject: `Payment problem with your order ${params.orderNumber}`,
     type: 'payment_failed',
     orderNumber: params.orderNumber,
     title: 'Card Payment Failed',
@@ -470,7 +483,7 @@ export async function sendReturnEmail(params: {
 }) {
   return sendStoreEmail({
     to: params.email,
-    subject: `Return & Refund Update (${params.returnNumber}) | ShopAssist AI`,
+    subject: `Update on your return ${params.returnNumber}`,
     type: params.status === 'refunded' || params.refundReference ? 'refund_initiated' : 'return_requested',
     orderNumber: params.orderNumber,
     referenceNumber: params.returnNumber,
@@ -498,7 +511,7 @@ export async function sendTicketCreatedEmail(params: {
 }) {
   return sendStoreEmail({
     to: params.email,
-    subject: `Support Ticket Received [${params.ticketNumber}] — ${params.subject}`,
+    subject: `We received your support request ${params.ticketNumber}`,
     type: 'ticket_created',
     referenceNumber: params.ticketNumber,
     title: 'Support Request Received',
@@ -528,7 +541,9 @@ export async function sendTicketReplyEmail(params: {
   const statusLabel = params.status.replace(/_/g, ' ');
   return sendStoreEmail({
     to: params.email,
-    subject: `Re: ${params.subject} [${params.ticketNumber}] | ShopAssist AI`,
+    subject: hasReply
+      ? `New reply to your support request ${params.ticketNumber}`
+      : `Update on your support request ${params.ticketNumber}`,
     type: hasReply ? 'ticket_reply' : 'ticket_update',
     referenceNumber: params.ticketNumber,
     title: hasReply ? 'New Reply from Customer Support' : `Ticket Status: ${statusLabel}`,
@@ -552,13 +567,12 @@ export async function sendTicketReplyEmail(params: {
 export async function sendWelcomeEmail(params: { email: string; name: string }) {
   return sendStoreEmail({
     to: params.email,
-    subject: 'Your ShopAssist AI account is ready',
+    subject: `Welcome to ${BRAND}, your account is ready`,
     type: 'welcome',
     title: 'Welcome to ShopAssist AI',
     subtitle: `Hi ${params.name}, your account has been created.`,
     bodyHtml: `
       <p>Thank you for joining <strong>ShopAssist AI</strong>. You can now save wishlist items, track your orders and manage returns.</p>
-      <p>You can use the code <strong>WELCOME10</strong> at checkout for 10% off your order.</p>
       ${linkButton('/products', 'View Products')}
     `,
   });
@@ -567,7 +581,7 @@ export async function sendWelcomeEmail(params: { email: string; name: string }) 
 export async function sendNewsletterWelcomeEmail(params: { email: string; unsubscribeUrl?: string }) {
   return sendStoreEmail({
     to: params.email,
-    subject: 'Your ShopAssist AI subscription is confirmed',
+    subject: `You are subscribed to ${BRAND} updates`,
     type: 'newsletter',
     title: 'Newsletter Subscription Confirmed',
     subtitle: 'You are now subscribed to our collection and seasonal updates.',
@@ -588,7 +602,7 @@ export async function sendAccountSecurityEmail(params: {
 }) {
   return sendStoreEmail({
     to: params.email,
-    subject: 'Your account was updated | ShopAssist AI',
+    subject: 'Your account details were updated',
     type: 'security_alert',
     title: 'Account Updated',
     subtitle: `Hi ${params.name}, a change was saved to your account.`,
@@ -614,7 +628,7 @@ export async function sendPasswordResetEmail(params: {
   }
   return sendStoreEmail({
     to: params.email,
-    subject: 'Reset Your Password | ShopAssist AI',
+    subject: `Reset your ${BRAND} password`,
     type: 'security_alert',
     title: 'Password Reset Request',
     subtitle: `Hi ${params.name}, we received a request to reset your ${roleLabel} account password.`,
