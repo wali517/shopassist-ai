@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer';
+import type SMTPTransport from 'nodemailer/lib/smtp-transport';
 import connectDB from '@/lib/mongodb';
 import EmailLog, { IEmailLog } from '@/lib/models/EmailLog';
 import StoreSettings from '@/lib/models/StoreSettings';
@@ -41,10 +42,24 @@ function isPublicUrl(url: string): boolean {
   }
 }
 
+// Read the site address at RUNTIME. NEXT_PUBLIC_* values are frozen into the build, so a build made
+// with localhost keeps sending localhost links forever. APP_URL (a normal server variable) wins.
+export function getAppUrl(): string {
+  const candidates = [
+    process.env.APP_URL,
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.NEXTAUTH_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '',
+  ]
+    .map((c) => (c || '').trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  return candidates.find(isPublicUrl) || candidates[0] || '';
+}
+
 function linkButton(path: string, label: string): string {
-  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '');
+  const appUrl = getAppUrl();
   if (!isPublicUrl(appUrl)) {
-    console.warn(`Email button "${label}" left out: set NEXT_PUBLIC_APP_URL to your public https URL`);
+    console.warn(`Email button "${label}" left out: set APP_URL to your public https URL`);
     return '';
   }
   return `<a class="btn" href="${escapeHtml(appUrl + path)}">${escapeHtml(label)}</a>`;
@@ -85,7 +100,7 @@ export async function resolveSmtpConfig() {
     cleanSmtpValue(settings?.smtpHost) ||
     cleanSmtpValue(process.env.EMAIL_HOST) ||
     'smtp.gmail.com';
-  const smtpPort = settings?.smtpPort || Number(process.env.EMAIL_PORT || 587);
+  const smtpPort = Number(settings?.smtpPort || process.env.EMAIL_PORT || 587) || 587;
   const smtpUser =
     cleanSmtpValue(settings?.smtpUser, ['your-email@gmail.com']) ||
     cleanSmtpValue(process.env.EMAIL_USER, ['your-email@gmail.com']);
@@ -96,7 +111,7 @@ export async function resolveSmtpConfig() {
   const smtpPass = isGmail ? smtpPassRaw.replace(/\s+/g, '') : smtpPassRaw;
   // Never fall back to an address on a domain you may not own
   const smtpFrom =
-    extractEmail(cleanSmtpValue(settings?.smtpFrom, ['wecare@shopassistai.com'])) ||
+    extractEmail(cleanSmtpValue(settings?.smtpFrom)) ||
     extractEmail(process.env.EMAIL_FROM) ||
     extractEmail(smtpUser);
   // Gmail must send as the logged-in account; other providers use your verified From address
@@ -113,6 +128,8 @@ export async function resolveSmtpConfig() {
     // Skip the demo values saved by the database defaults: they are not your real contacts
     supportEmail: cleanSmtpValue(settings?.supportEmail, ['wecare@shopassistai.com']) || senderAddress,
     supportPhone: cleanSmtpValue(settings?.supportPhone, ['+1 (212) 555-0194']),
+    // The seeded demo address is fake; a made-up postal address in a footer looks like phishing
+    storeAddress: cleanSmtpValue(settings?.address, ['350 Fifth Avenue, Suite 4200, New York, NY 10118, USA']),
     isReady: Boolean(smtpUser && smtpPass && senderAddress),
   };
 }
@@ -124,6 +141,8 @@ function wrapEmailHtml(params: {
   storeName: string;
   supportEmail: string;
   supportPhone: string;
+  storeAddress?: string;
+  reason?: string;
 }): string {
   const contactLine = [`${params.storeName} Customer Care`, params.supportEmail, params.supportPhone]
     .filter(Boolean)
@@ -153,7 +172,7 @@ function wrapEmailHtml(params: {
     <body>
       <div class="container">
         <div class="header">
-          <p class="brand">${escapeHtml(params.storeName.toUpperCase())}</p>
+          <p class="brand">${escapeHtml(params.storeName)}</p>
         </div>
         <div class="content">
           <h1 class="title">${escapeHtml(params.title)}</h1>
@@ -162,11 +181,35 @@ function wrapEmailHtml(params: {
         </div>
         <div class="footer">
           <p>${contactLine}</p>
+          ${params.storeAddress ? `<p>${escapeHtml(params.storeAddress)}</p>` : ''}
+          ${params.reason ? `<p>${escapeHtml(params.reason)}</p>` : ''}
           <p>© ${new Date().getFullYear()} ${escapeHtml(params.storeName)}. All rights reserved.</p>
         </div>
       </div>
     </body>
   </html>`;
+}
+
+function createTransporter(cfg: { smtpHost: string; smtpPort: number; smtpUser: string; smtpPass: string }) {
+  const secure = cfg.smtpPort === 465;
+  const options: SMTPTransport.Options = {
+    host: cfg.smtpHost,
+    port: cfg.smtpPort,
+    secure,
+    // Never fall back to unencrypted SMTP on 587/25
+    requireTLS: !secure,
+    auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
+    tls: { minVersion: 'TLSv1.2' },
+    // Without timeouts a blocked SMTP port hangs the whole API request until the platform kills it
+    connectionTimeout: 15_000,
+    greetingTimeout: 15_000,
+    socketTimeout: 25_000,
+  };
+  return nodemailer.createTransport(options);
+}
+
+function cleanSubject(subject: string): string {
+  return subject.replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 150);
 }
 
 function sleep(ms: number) {
@@ -191,16 +234,20 @@ export async function sendStoreEmail(params: {
   const oneClickUrl =
     params.unsubscribeUrl && isPublicUrl(params.unsubscribeUrl) ? params.unsubscribeUrl : '';
   const unsubscribeLink = oneClickUrl || `mailto:${cfg.senderAddress}?subject=unsubscribe`;
-  const headers: Record<string, { prepared: boolean; value: string }> = {};
+  const headers: Record<string, { prepared: boolean; value: string } | string> = {};
   let bodyHtml = params.bodyHtml;
 
   if (params.isSubscription) {
+    headers['Precedence'] = 'bulk';
     headers['List-Unsubscribe'] = { prepared: true, value: `<${unsubscribeLink}>` };
     if (oneClickUrl) {
       headers['List-Unsubscribe-Post'] = { prepared: true, value: 'List-Unsubscribe=One-Click' };
     }
     bodyHtml += `<p style="font-size:12px;color:#666;"><a href="${escapeHtml(unsubscribeLink)}">Unsubscribe</a></p>`;
   }
+
+  // One-to-one mail triggered by an action (orders, resets, tickets) is marked as automatic (RFC 3834)
+  if (!params.isSubscription) headers['Auto-Submitted'] = 'auto-generated';
 
   const html = wrapEmailHtml({
     title: params.title,
@@ -209,6 +256,10 @@ export async function sendStoreEmail(params: {
     storeName: cfg.storeName,
     supportEmail: cfg.supportEmail,
     supportPhone: cfg.supportPhone,
+    storeAddress: cfg.storeAddress,
+    reason: params.isSubscription
+      ? `You are receiving this because ${params.to.trim()} subscribed to ${cfg.storeName} updates.`
+      : `You are receiving this email because of activity on your ${cfg.storeName} account or order.`,
   });
 
   let status: 'sent' | 'simulated' | 'failed' = 'simulated';
@@ -217,12 +268,7 @@ export async function sendStoreEmail(params: {
   if (!isRealRecipient(params.to)) {
     errorMsg = 'Skipped delivery for placeholder recipient address';
   } else if (cfg.isReady) {
-    const transporter = nodemailer.createTransport({
-      host: cfg.smtpHost,
-      port: cfg.smtpPort,
-      secure: cfg.smtpPort === 465,
-      auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
-    });
+    const transporter = createTransporter(cfg);
 
     // A Reply-To on a different domain from From is a common spam signal
     const replyTo = [cfg.supportEmail, cfg.smtpFrom].find(
@@ -236,7 +282,7 @@ export async function sendStoreEmail(params: {
           from: { name: cfg.storeName, address: cfg.senderAddress },
           replyTo,
           to: params.to.trim(),
-          subject: params.subject,
+          subject: cleanSubject(params.subject),
           html,
           text: htmlToText(html),
           headers,
@@ -288,12 +334,7 @@ export async function verifyAndSendTestEmail(testTo: string) {
         'Missing SMTP user, password or sender address. Set EMAIL_USER, EMAIL_PASS (and EMAIL_FROM for non-Gmail) in .env.local or save them in SMTP Email Config.',
     };
   }
-  const transporter = nodemailer.createTransport({
-    host: cfg.smtpHost,
-    port: cfg.smtpPort,
-    secure: cfg.smtpPort === 465,
-    auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
-  });
+  const transporter = createTransporter(cfg);
   try {
     await transporter.verify();
   } catch (err) {
@@ -313,7 +354,8 @@ export async function verifyAndSendTestEmail(testTo: string) {
     bodyHtml: `
       <div class="box">
         <p style="margin:0 0 6px;"><strong>SMTP Host:</strong> ${escapeHtml(cfg.smtpHost)}:${cfg.smtpPort}</p>
-        <p style="margin:0;"><strong>Sender Account:</strong> ${escapeHtml(cfg.senderAddress)}</p>
+        <p style="margin:0 0 6px;"><strong>Sender Account:</strong> ${escapeHtml(cfg.senderAddress)}</p>
+        <p style="margin:0;"><strong>Site link used in emails:</strong> ${escapeHtml(getAppUrl() || 'NOT SET')}</p>
       </div>
     `,
   });

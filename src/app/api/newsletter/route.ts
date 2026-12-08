@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import Newsletter from '@/lib/models/Newsletter';
 import { sendNewsletterWelcomeEmail } from '@/lib/email';
+import { buildUnsubscribeUrl } from '@/lib/unsubscribe';
 
 export async function POST(request: NextRequest) {
   try {
@@ -12,13 +13,27 @@ export async function POST(request: NextRequest) {
     }
 
     const normalized = email.toLowerCase().trim();
-    await Newsletter.findOneAndUpdate(
+    // Returns the record as it was BEFORE this update, so we know if this is a new or returning subscriber
+    const previous = await Newsletter.findOneAndUpdate(
       { email: normalized },
       { email: normalized, isActive: true },
-      { upsert: true }
+      { upsert: true, new: false }
     );
 
-    const emailStatus = await sendNewsletterWelcomeEmail({ email: normalized });
+    // Do not re-send to an address that is already subscribed: repeated mail to one inbox
+    // (or a form abused to mail strangers) quickly sends your domain to the spam folder
+    if (previous && previous.isActive) {
+      return NextResponse.json({
+        success: true,
+        message: 'You are already subscribed to ShopAssist AI updates.',
+        emailStatus: { status: 'skipped' },
+      });
+    }
+
+    const emailStatus = await sendNewsletterWelcomeEmail({
+      email: normalized,
+      unsubscribeUrl: buildUnsubscribeUrl(normalized),
+    });
 
     return NextResponse.json({
       success: true,
