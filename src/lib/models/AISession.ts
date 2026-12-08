@@ -72,6 +72,9 @@ const AISessionSchema = new Schema<IAISession>(
   { timestamps: true }
 );
 
+AISessionSchema.index({ updatedAt: -1 });
+AISessionSchema.index({ user: 1, updatedAt: -1 });
+
 const AISession: Model<IAISession> =
   mongoose.models.AISession || mongoose.model<IAISession>('AISession', AISessionSchema);
 export default AISession;

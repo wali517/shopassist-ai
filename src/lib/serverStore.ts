@@ -196,37 +196,41 @@ export async function getServerProductsList(params: {
   };
 }
 
-export async function getServerProductDetail(idOrSlug: string) {
-  await connectDB();
-  await ensureSeeded();
+export const getServerProductDetail = unstable_cache(
+  async (idOrSlug: string) => {
+    await connectDB();
+    await ensureSeeded();
 
-  const isObjectId = /^[0-9a-fA-F]{24}$/.test(idOrSlug);
-  const product = await Product.findOne(isObjectId ? { _id: idOrSlug } : { slug: idOrSlug })
-    .select('-__v')
-    .populate('category', 'name slug')
-    .lean();
+    const isObjectId = /^[0-9a-fA-F]{24}$/.test(idOrSlug);
+    const product = await Product.findOne(isObjectId ? { _id: idOrSlug } : { slug: idOrSlug })
+      .select('-__v')
+      .populate('category', 'name slug')
+      .lean();
 
-  if (!product) return { product: null, related: [] as StoreProductCardData[] };
+    if (!product) return { product: null, related: [] as StoreProductCardData[] };
 
-  const relatedFilter: Record<string, unknown> = {
-    isActive: true,
-    _id: { $ne: product._id },
-  };
-  if (product.category && typeof product.category === 'object' && '_id' in product.category) {
-    relatedFilter.category = (product.category as { _id: unknown })._id;
-  } else if (product.category) {
-    relatedFilter.category = product.category;
-  }
+    const relatedFilter: Record<string, unknown> = {
+      isActive: true,
+      _id: { $ne: product._id },
+    };
+    if (product.category && typeof product.category === 'object' && '_id' in product.category) {
+      relatedFilter.category = (product.category as { _id: unknown })._id;
+    } else if (product.category) {
+      relatedFilter.category = product.category;
+    }
 
-  const related = await Product.find(relatedFilter)
-    .select(CARD_FIELDS)
-    .populate('category', 'name slug')
-    .sort({ soldCount: -1 })
-    .limit(4)
-    .lean();
+    const related = await Product.find(relatedFilter)
+      .select(CARD_FIELDS)
+      .populate('category', 'name slug')
+      .sort({ soldCount: -1 })
+      .limit(4)
+      .lean();
 
-  return {
-    product: serializePlain(product),
-    related: serializePlain(related as unknown as StoreProductCardData[]),
-  };
-}
+    return {
+      product: serializePlain(product),
+      related: serializePlain(related as unknown as StoreProductCardData[]),
+    };
+  },
+  ['server-product-detail'],
+  { revalidate: 60, tags: ['products', 'storefront'] }
+);

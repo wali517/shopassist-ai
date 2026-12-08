@@ -1,3 +1,4 @@
+import { unstable_cache } from 'next/cache';
 import connectDB from '@/lib/mongodb';
 import StoreContent from '@/lib/models/StoreContent';
 
@@ -10,10 +11,18 @@ export interface PolicyDocument {
   keywords: string[];
 }
 
+const getCachedPolicies = unstable_cache(
+  async (): Promise<PolicyDocument[]> => {
+    await connectDB();
+    const doc = await StoreContent.findOne({ key: 'global' }).select('policies').lean();
+    return JSON.parse(JSON.stringify(doc?.policies || [])) as PolicyDocument[];
+  },
+  ['store-policies'],
+  { revalidate: 60, tags: ['storefront'] }
+);
+
 export async function getPoliciesFromDB(slug?: string): Promise<PolicyDocument[]> {
-  await connectDB();
-  const doc = await StoreContent.findOne({ key: 'global' }).select('policies').lean();
-  const list = (doc?.policies || []) as PolicyDocument[];
+  const list = await getCachedPolicies();
   if (!slug) return list;
   return list.filter((p) => p.slug === slug);
 }

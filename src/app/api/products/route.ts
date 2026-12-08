@@ -31,11 +31,15 @@ export async function GET(request: NextRequest) {
     if (category && category !== 'all') {
       const categoryDoc = await Category.findOne({
         $or: [{ slug: category.toLowerCase() }, ...(category.match(/^[0-9a-fA-F]{24}$/) ? [{ _id: category }] : [])],
-      });
+      })
+        .select('_id')
+        .lean();
       if (categoryDoc) {
         filter.category = categoryDoc._id;
       } else if (category === 'woman') {
-        const womenCats = await Category.find({ slug: { $in: ['ready-to-wear', 'unstitched', 'west'] } });
+        const womenCats = await Category.find({ slug: { $in: ['ready-to-wear', 'unstitched', 'west'] } })
+          .select('_id')
+          .lean();
         filter.category = { $in: womenCats.map((c) => c._id) };
       } else if (category === 'combo-picks') {
         filter.tags = { $in: ['combo'] };
@@ -91,16 +95,23 @@ export async function GET(request: NextRequest) {
       Product.countDocuments(filter),
     ]);
 
-    return NextResponse.json({
-      success: true,
-      data: products,
-      pagination: {
-        page,
-        limit,
-        total,
-        pages: Math.ceil(total / limit),
+    return NextResponse.json(
+      {
+        success: true,
+        data: products,
+        pagination: {
+          page,
+          limit,
+          total,
+          pages: Math.ceil(total / limit),
+        },
       },
-    });
+      {
+        headers: includeInactive
+          ? { 'Cache-Control': 'no-store' }
+          : { 'Cache-Control': 'public, s-maxage=30, stale-while-revalidate=60' },
+      }
+    );
   } catch (error) {
     console.error('GET /api/products error:', error);
     return NextResponse.json({ success: false, error: 'Failed to fetch products' }, { status: 500 });

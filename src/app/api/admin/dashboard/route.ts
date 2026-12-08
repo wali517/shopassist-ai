@@ -45,7 +45,11 @@ export async function GET(request: NextRequest) {
         .select('name sku stock lowStockThreshold price')
         .limit(8)
         .lean(),
-      Order.find({}).sort({ createdAt: -1 }).limit(8).lean(),
+      Order.find({})
+        .select('orderNumber guestName shippingAddress.name total status paymentStatus createdAt')
+        .sort({ createdAt: -1 })
+        .limit(8)
+        .lean(),
       Order.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
       AISession.countDocuments(),
       AISession.countDocuments({ resolved: true }),
