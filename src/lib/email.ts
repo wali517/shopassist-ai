@@ -1,12 +1,9 @@
 import nodemailer from 'nodemailer';
-import type SMTPTransport from 'nodemailer/lib/smtp-transport';
 import connectDB from '@/lib/mongodb';
 import EmailLog, { IEmailLog } from '@/lib/models/EmailLog';
 import StoreSettings from '@/lib/models/StoreSettings';
 
 export type StoreEmailType = IEmailLog['type'];
-
-const BRAND = 'ShopAssist AI';
 
 function escapeHtml(text: string): string {
   return text
@@ -44,24 +41,10 @@ function isPublicUrl(url: string): boolean {
   }
 }
 
-// Read the site address at RUNTIME. NEXT_PUBLIC_* values are frozen into the build, so a build made
-// with localhost keeps sending localhost links forever. APP_URL (a normal server variable) wins.
-export function getAppUrl(): string {
-  const candidates = [
-    process.env.APP_URL,
-    process.env.NEXT_PUBLIC_APP_URL,
-    process.env.NEXTAUTH_URL,
-    process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '',
-  ]
-    .map((c) => (c || '').trim().replace(/\/+$/, ''))
-    .filter(Boolean);
-  return candidates.find(isPublicUrl) || candidates[0] || '';
-}
-
 function linkButton(path: string, label: string): string {
-  const appUrl = getAppUrl();
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '');
   if (!isPublicUrl(appUrl)) {
-    console.warn(`Email button "${label}" left out: set APP_URL to your public https URL`);
+    console.warn(`Email button "${label}" left out: set NEXT_PUBLIC_APP_URL to your public https URL`);
     return '';
   }
   return `<a class="btn" href="${escapeHtml(appUrl + path)}">${escapeHtml(label)}</a>`;
@@ -102,7 +85,7 @@ export async function resolveSmtpConfig() {
     cleanSmtpValue(settings?.smtpHost) ||
     cleanSmtpValue(process.env.EMAIL_HOST) ||
     'smtp.gmail.com';
-  const smtpPort = Number(settings?.smtpPort || process.env.EMAIL_PORT || 587) || 587;
+  const smtpPort = settings?.smtpPort || Number(process.env.EMAIL_PORT || 587);
   const smtpUser =
     cleanSmtpValue(settings?.smtpUser, ['your-email@gmail.com']) ||
     cleanSmtpValue(process.env.EMAIL_USER, ['your-email@gmail.com']);
@@ -113,7 +96,7 @@ export async function resolveSmtpConfig() {
   const smtpPass = isGmail ? smtpPassRaw.replace(/\s+/g, '') : smtpPassRaw;
   // Never fall back to an address on a domain you may not own
   const smtpFrom =
-    extractEmail(cleanSmtpValue(settings?.smtpFrom)) ||
+    extractEmail(settings?.smtpFrom) ||
     extractEmail(process.env.EMAIL_FROM) ||
     extractEmail(smtpUser);
   // Gmail must send as the logged-in account; other providers use your verified From address
@@ -127,11 +110,8 @@ export async function resolveSmtpConfig() {
     smtpFrom,
     senderAddress,
     storeName: settings?.storeName || 'ShopAssist AI',
-    // Skip the demo values saved by the database defaults: they are not your real contacts
-    supportEmail: cleanSmtpValue(settings?.supportEmail, ['wecare@shopassistai.com']) || senderAddress,
-    supportPhone: cleanSmtpValue(settings?.supportPhone, ['+1 (212) 555-0194']),
-    // The seeded demo address is fake; a made-up postal address in a footer looks like phishing
-    storeAddress: cleanSmtpValue(settings?.address, ['350 Fifth Avenue, Suite 4200, New York, NY 10118, USA']),
+    supportEmail: settings?.supportEmail || senderAddress,
+    supportPhone: settings?.supportPhone || '',
     isReady: Boolean(smtpUser && smtpPass && senderAddress),
   };
 }
@@ -143,8 +123,6 @@ function wrapEmailHtml(params: {
   storeName: string;
   supportEmail: string;
   supportPhone: string;
-  storeAddress?: string;
-  reason?: string;
 }): string {
   const contactLine = [`${params.storeName} Customer Care`, params.supportEmail, params.supportPhone]
     .filter(Boolean)
@@ -174,7 +152,7 @@ function wrapEmailHtml(params: {
     <body>
       <div class="container">
         <div class="header">
-          <p class="brand">${escapeHtml(params.storeName)}</p>
+          <p class="brand">${escapeHtml(params.storeName.toUpperCase())}</p>
         </div>
         <div class="content">
           <h1 class="title">${escapeHtml(params.title)}</h1>
@@ -183,40 +161,11 @@ function wrapEmailHtml(params: {
         </div>
         <div class="footer">
           <p>${contactLine}</p>
-          ${params.storeAddress ? `<p>${escapeHtml(params.storeAddress)}</p>` : ''}
-          ${params.reason ? `<p>${escapeHtml(params.reason)}</p>` : ''}
           <p>© ${new Date().getFullYear()} ${escapeHtml(params.storeName)}. All rights reserved.</p>
         </div>
       </div>
     </body>
   </html>`;
-}
-
-function createTransporter(cfg: { smtpHost: string; smtpPort: number; smtpUser: string; smtpPass: string }) {
-  const secure = cfg.smtpPort === 465;
-  const options: SMTPTransport.Options = {
-    host: cfg.smtpHost,
-    port: cfg.smtpPort,
-    secure,
-    // Never fall back to unencrypted SMTP on 587/25
-    requireTLS: !secure,
-    auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
-    tls: { minVersion: 'TLSv1.2' },
-    // Without timeouts a blocked SMTP port hangs the whole API request until the platform kills it
-    connectionTimeout: 15_000,
-    greetingTimeout: 15_000,
-    socketTimeout: 25_000,
-  };
-  return nodemailer.createTransport(options);
-}
-
-// Display name shown as the sender. No quotes, commas, line breaks or angle brackets (header-safe).
-function cleanFromName(name: string): string {
-  return name.replace(/[\r\n<>\"',;:@]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 60) || BRAND;
-}
-
-function cleanSubject(subject: string): string {
-  return subject.replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 150);
 }
 
 function sleep(ms: number) {
@@ -241,7 +190,7 @@ export async function sendStoreEmail(params: {
   const oneClickUrl =
     params.unsubscribeUrl && isPublicUrl(params.unsubscribeUrl) ? params.unsubscribeUrl : '';
   const unsubscribeLink = oneClickUrl || `mailto:${cfg.senderAddress}?subject=unsubscribe`;
-  const headers: Record<string, { prepared: boolean; value: string } | string> = {};
+  const headers: Record<string, { prepared: boolean; value: string }> = {};
   let bodyHtml = params.bodyHtml;
 
   if (params.isSubscription) {
@@ -252,9 +201,6 @@ export async function sendStoreEmail(params: {
     bodyHtml += `<p style="font-size:12px;color:#666;"><a href="${escapeHtml(unsubscribeLink)}">Unsubscribe</a></p>`;
   }
 
-  // One-to-one mail triggered by an action (orders, resets, tickets) is marked as automatic (RFC 3834)
-  if (!params.isSubscription) headers['Auto-Submitted'] = 'auto-generated';
-
   const html = wrapEmailHtml({
     title: params.title,
     subtitle: params.subtitle,
@@ -262,10 +208,6 @@ export async function sendStoreEmail(params: {
     storeName: cfg.storeName,
     supportEmail: cfg.supportEmail,
     supportPhone: cfg.supportPhone,
-    storeAddress: cfg.storeAddress,
-    reason: params.isSubscription
-      ? `You are receiving this because ${params.to.trim()} subscribed to ${cfg.storeName} updates.`
-      : `You are receiving this email because of activity on your ${cfg.storeName} account or order.`,
   });
 
   let status: 'sent' | 'simulated' | 'failed' = 'simulated';
@@ -274,22 +216,26 @@ export async function sendStoreEmail(params: {
   if (!isRealRecipient(params.to)) {
     errorMsg = 'Skipped delivery for placeholder recipient address';
   } else if (cfg.isReady) {
-    const transporter = createTransporter(cfg);
+    const transporter = nodemailer.createTransport({
+      host: cfg.smtpHost,
+      port: cfg.smtpPort,
+      secure: cfg.smtpPort === 465,
+      auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
+    });
 
     // A Reply-To on a different domain from From is a common spam signal
     const replyTo = [cfg.supportEmail, cfg.smtpFrom].find(
       (address) => extractEmail(address) && domainOf(address) === domainOf(cfg.senderAddress)
     );
 
-    // Two tries keeps the request within a serverless time limit more often
-    const maxAttempts = 2;
+    const maxAttempts = 3;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         await transporter.sendMail({
-          from: { name: cleanFromName(cfg.storeName), address: cfg.senderAddress },
+          from: { name: cfg.storeName, address: cfg.senderAddress },
           replyTo,
           to: params.to.trim(),
-          subject: cleanSubject(params.subject),
+          subject: params.subject,
           html,
           text: htmlToText(html),
           headers,
@@ -341,7 +287,12 @@ export async function verifyAndSendTestEmail(testTo: string) {
         'Missing SMTP user, password or sender address. Set EMAIL_USER, EMAIL_PASS (and EMAIL_FROM for non-Gmail) in .env.local or save them in SMTP Email Config.',
     };
   }
-  const transporter = createTransporter(cfg);
+  const transporter = nodemailer.createTransport({
+    host: cfg.smtpHost,
+    port: cfg.smtpPort,
+    secure: cfg.smtpPort === 465,
+    auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
+  });
   try {
     await transporter.verify();
   } catch (err) {
@@ -361,8 +312,7 @@ export async function verifyAndSendTestEmail(testTo: string) {
     bodyHtml: `
       <div class="box">
         <p style="margin:0 0 6px;"><strong>SMTP Host:</strong> ${escapeHtml(cfg.smtpHost)}:${cfg.smtpPort}</p>
-        <p style="margin:0 0 6px;"><strong>Sender Account:</strong> ${escapeHtml(cfg.senderAddress)}</p>
-        <p style="margin:0;"><strong>Site link used in emails:</strong> ${escapeHtml(getAppUrl() || 'NOT SET')}</p>
+        <p style="margin:0;"><strong>Sender Account:</strong> ${escapeHtml(cfg.senderAddress)}</p>
       </div>
     `,
   });
@@ -391,7 +341,7 @@ export async function sendOrderConfirmationEmail(order: {
 
   return sendStoreEmail({
     to: order.email,
-    subject: `Your order ${order.orderNumber} is confirmed`,
+    subject: `Order Confirmed — ${order.orderNumber} | ShopAssist AI`,
     type: 'order_confirmation',
     orderNumber: order.orderNumber,
     title: 'Thank You For Your Order',
@@ -426,8 +376,8 @@ export async function sendOrderTrackingEmail(order: {
   return sendStoreEmail({
     to: order.email,
     subject: isCancelled
-      ? `Your order ${order.orderNumber} has been cancelled`
-      : `Update on your order ${order.orderNumber}: ${statusLabel}`,
+      ? `Order Cancelled — ${order.orderNumber} | ShopAssist AI`
+      : `Order update: ${statusLabel} — ${order.orderNumber} | ShopAssist AI`,
     type: isCancelled ? 'order_cancelled' : isDelivered ? 'order_delivered' : 'order_tracking',
     orderNumber: order.orderNumber,
     title: isCancelled ? 'Order Cancelled' : `Order Status: ${statusLabel}`,
@@ -452,7 +402,7 @@ export async function sendPaymentFailedEmail(params: {
 }) {
   return sendStoreEmail({
     to: params.email,
-    subject: `Payment problem with your order ${params.orderNumber}`,
+    subject: `Payment Issue — Order ${params.orderNumber} | ShopAssist AI`,
     type: 'payment_failed',
     orderNumber: params.orderNumber,
     title: 'Card Payment Failed',
@@ -477,7 +427,7 @@ export async function sendReturnEmail(params: {
 }) {
   return sendStoreEmail({
     to: params.email,
-    subject: `Update on your return ${params.returnNumber}`,
+    subject: `Return & Refund Update (${params.returnNumber}) | ShopAssist AI`,
     type: params.status === 'refunded' || params.refundReference ? 'refund_initiated' : 'return_requested',
     orderNumber: params.orderNumber,
     referenceNumber: params.returnNumber,
@@ -505,7 +455,7 @@ export async function sendTicketCreatedEmail(params: {
 }) {
   return sendStoreEmail({
     to: params.email,
-    subject: `We received your support request ${params.ticketNumber}`,
+    subject: `Support Ticket Received [${params.ticketNumber}] — ${params.subject}`,
     type: 'ticket_created',
     referenceNumber: params.ticketNumber,
     title: 'Support Request Received',
@@ -535,9 +485,7 @@ export async function sendTicketReplyEmail(params: {
   const statusLabel = params.status.replace(/_/g, ' ');
   return sendStoreEmail({
     to: params.email,
-    subject: hasReply
-      ? `New reply to your support request ${params.ticketNumber}`
-      : `Update on your support request ${params.ticketNumber}`,
+    subject: `Re: ${params.subject} [${params.ticketNumber}] | ShopAssist AI`,
     type: hasReply ? 'ticket_reply' : 'ticket_update',
     referenceNumber: params.ticketNumber,
     title: hasReply ? 'New Reply from Customer Support' : `Ticket Status: ${statusLabel}`,
@@ -559,25 +507,24 @@ export async function sendTicketReplyEmail(params: {
 }
 
 export async function sendWelcomeEmail(params: { email: string; name: string }) {
-  const { storeName } = await resolveSmtpConfig();
   return sendStoreEmail({
     to: params.email,
-    subject: `Welcome to ${storeName}, your account is ready`,
+    subject: 'Your ShopAssist AI account is ready',
     type: 'welcome',
-    title: `Welcome to ${storeName}`,
+    title: 'Welcome to ShopAssist AI',
     subtitle: `Hi ${params.name}, your account has been created.`,
     bodyHtml: `
-      <p>Thank you for joining <strong>${escapeHtml(storeName)}</strong>. You can now save wishlist items, track your orders and manage returns.</p>
+      <p>Thank you for joining <strong>ShopAssist AI</strong>. You can now save wishlist items, track your orders and manage returns.</p>
+      <p>You can use the code <strong>WELCOME10</strong> at checkout for 10% off your order.</p>
       ${linkButton('/products', 'View Products')}
     `,
   });
 }
 
 export async function sendNewsletterWelcomeEmail(params: { email: string; unsubscribeUrl?: string }) {
-  const { storeName } = await resolveSmtpConfig();
   return sendStoreEmail({
     to: params.email,
-    subject: `You are subscribed to ${storeName} updates`,
+    subject: 'Your ShopAssist AI subscription is confirmed',
     type: 'newsletter',
     title: 'Newsletter Subscription Confirmed',
     subtitle: 'You are now subscribed to our collection and seasonal updates.',
@@ -598,7 +545,7 @@ export async function sendAccountSecurityEmail(params: {
 }) {
   return sendStoreEmail({
     to: params.email,
-    subject: 'Your account details were updated',
+    subject: 'Your account was updated | ShopAssist AI',
     type: 'security_alert',
     title: 'Account Updated',
     subtitle: `Hi ${params.name}, a change was saved to your account.`,
@@ -622,15 +569,14 @@ export async function sendPasswordResetEmail(params: {
   if (!isPublicUrl(params.resetUrl)) {
     console.warn('Password reset link is not a public https URL; this email is likely to be marked as spam');
   }
-  const { storeName } = await resolveSmtpConfig();
   return sendStoreEmail({
     to: params.email,
-    subject: `Reset your ${storeName} password`,
+    subject: 'Reset Your Password | ShopAssist AI',
     type: 'security_alert',
     title: 'Password Reset Request',
     subtitle: `Hi ${params.name}, we received a request to reset your ${roleLabel} account password.`,
     bodyHtml: `
-      <p>Click the button below to choose a new password for your <strong>${escapeHtml(storeName)}</strong> account. This link is valid for <strong>1 hour</strong>.</p>
+      <p>Click the button below to choose a new password for your <strong>ShopAssist AI</strong> account. This link is valid for <strong>1 hour</strong>.</p>
       <a class="btn" href="${escapeHtml(params.resetUrl)}">Reset Password</a>
       <p style="font-size:12px;color:#666;margin-top:16px;">If you did not request a password reset, you can safely ignore this email — your password will remain unchanged.</p>
       <p style="font-size:11px;color:#888;word-break:break-all;">Direct link: ${escapeHtml(params.resetUrl)}</p>
