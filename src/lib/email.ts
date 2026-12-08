@@ -13,6 +13,64 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function getEmailDomain(email?: string | null): string {
+  const clean = (email || '').trim().toLowerCase();
+  const at = clean.lastIndexOf('@');
+  return at !== -1 ? clean.slice(at + 1) : '';
+}
+
+function resolvePublicAppUrl(): string {
+  const configured = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/$/, '');
+  if (configured && !/localhost|127\.0\.0\.1/i.test(configured)) {
+    return configured;
+  }
+  const vercelUrl = (process.env.VERCEL_URL || '').trim().replace(/^https?:\/\//i, '').replace(/\/$/, '');
+  if (vercelUrl) {
+    return `https://${vercelUrl}`;
+  }
+  return configured || 'http://localhost:3000';
+}
+
+function htmlToPlainText(params: {
+  title: string;
+  subtitle: string;
+  bodyHtml: string;
+  storeName: string;
+  supportEmail: string;
+  supportPhone: string;
+}): string {
+  const bodyText = params.bodyHtml
+    .replace(/<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, '$2 ($1)')
+    .replace(/<\/(?:p|div|tr|h[1-6]|li)>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<td[^>]*>/gi, ' ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return [
+    params.storeName,
+    '='.repeat(params.storeName.length),
+    '',
+    params.title,
+    params.subtitle,
+    '',
+    bodyText,
+    '',
+    '---',
+    `${params.storeName} Customer Care | ${params.supportEmail} | ${params.supportPhone}`,
+  ]
+    .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+    .join('\n');
+}
+
 function cleanSmtpValue(val?: string | null, placeholders: string[] = []): string {
   const trimmed = (val || '').trim();
   if (!trimmed) return '';
@@ -72,42 +130,44 @@ function wrapEmailHtml(params: {
   supportEmail: string;
   supportPhone: string;
 }): string {
-  return `
-  <!DOCTYPE html>
-  <html>
-    <head>
-      <meta charset="utf-8" />
-      <style>
-        body { font-family: 'Montserrat', Arial, sans-serif; margin: 0; padding: 0; background: #f6f6f8; color: #222222; }
-        .container { max-width: 620px; margin: 24px auto; background: #ffffff; border: 1px solid #e5e5e5; }
-        .header { background: #000000; color: #ffffff; padding: 28px 32px; text-align: center; }
-        .brand { font-size: 20px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; margin: 0; }
-        .content { padding: 32px; line-height: 1.6; font-size: 14px; }
-        .title { font-size: 20px; font-weight: 600; margin: 0 0 8px; text-transform: uppercase; letter-spacing: 0.05em; }
-        .subtitle { color: #666666; margin: 0 0 24px; font-size: 13px; }
-        .box { background: #f9f9f9; border: 1px solid #e5e5e5; padding: 16px 20px; margin: 20px 0; }
-        .reply-box { background: #ffffff; border-left: 3px solid #000000; padding: 14px 18px; margin: 16px 0; }
-        .btn { display: inline-block; background: #222222; color: #ffffff !important; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; margin-top: 16px; }
-        .footer { background: #f6f6f8; padding: 20px 32px; text-align: center; font-size: 12px; color: #666666; border-top: 1px solid #e5e5e5; }
-      </style>
-    </head>
-    <body>
-      <div class="container">
-        <div class="header">
-          <p class="brand">${escapeHtml(params.storeName.toUpperCase())}</p>
-        </div>
-        <div class="content">
-          <h1 class="title">${escapeHtml(params.title)}</h1>
-          <p class="subtitle">${escapeHtml(params.subtitle)}</p>
-          ${params.bodyHtml}
-        </div>
-        <div class="footer">
-          <p>${escapeHtml(params.storeName)} Customer Care · ${escapeHtml(params.supportEmail)} · ${escapeHtml(params.supportPhone)}</p>
-          <p>© ${new Date().getFullYear()} ${escapeHtml(params.storeName)}. All rights reserved.</p>
-        </div>
-      </div>
-    </body>
-  </html>`;
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>${escapeHtml(params.title)}</title>
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; margin: 0; padding: 0; background: #f6f6f8; color: #222222; }
+  .container { max-width: 600px; margin: 24px auto; background: #ffffff; border: 1px solid #e5e5e5; }
+  .header { background: #111111; color: #ffffff; padding: 24px 32px; text-align: center; }
+  .brand { font-size: 18px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; margin: 0; }
+  .content { padding: 28px 32px; line-height: 1.6; font-size: 14px; color: #222222; }
+  .title { font-size: 19px; font-weight: 600; margin: 0 0 8px; color: #111111; }
+  .subtitle { color: #555555; margin: 0 0 20px; font-size: 13px; }
+  .box { background: #f9f9f9; border: 1px solid #e5e5e5; padding: 16px 20px; margin: 18px 0; }
+  .reply-box { background: #ffffff; border-left: 3px solid #111111; padding: 12px 16px; margin: 14px 0; }
+  .btn { display: inline-block; background: #111111; color: #ffffff !important; text-decoration: none; padding: 12px 24px; border-radius: 6px; font-weight: 600; font-size: 13px; margin-top: 14px; }
+  .footer { background: #f6f6f8; padding: 18px 32px; text-align: center; font-size: 12px; color: #666666; border-top: 1px solid #e5e5e5; }
+</style>
+</head>
+<body style="font-family:Arial,Helvetica,sans-serif;margin:0;padding:0;background:#f6f6f8;color:#222222;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">${escapeHtml(params.subtitle)}</div>
+<div class="container" style="max-width:600px;margin:24px auto;background:#ffffff;border:1px solid #e5e5e5;">
+  <div class="header" style="background:#111111;color:#ffffff;padding:24px 32px;text-align:center;">
+    <p class="brand" style="font-size:18px;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;margin:0;">${escapeHtml(params.storeName.toUpperCase())}</p>
+  </div>
+  <div class="content" style="padding:28px 32px;line-height:1.6;font-size:14px;color:#222222;">
+    <h1 class="title" style="font-size:19px;font-weight:600;margin:0 0 8px;color:#111111;">${escapeHtml(params.title)}</h1>
+    <p class="subtitle" style="color:#555555;margin:0 0 20px;font-size:13px;">${escapeHtml(params.subtitle)}</p>
+    ${params.bodyHtml}
+  </div>
+  <div class="footer" style="background:#f6f6f8;padding:18px 32px;text-align:center;font-size:12px;color:#666666;border-top:1px solid #e5e5e5;">
+    <p style="margin:0 0 6px;">${escapeHtml(params.storeName)} Customer Care &middot; ${escapeHtml(params.supportEmail)} &middot; ${escapeHtml(params.supportPhone)}</p>
+    <p style="margin:0;">&copy; ${new Date().getFullYear()} ${escapeHtml(params.storeName)}. All rights reserved.</p>
+  </div>
+</div>
+</body>
+</html>`;
 }
 
 function sleep(ms: number) {
@@ -125,12 +185,32 @@ export async function sendStoreEmail(params: {
   referenceNumber?: string;
 }) {
   const cfg = await resolveSmtpConfig();
+  const isGmailRelay =
+    cfg.smtpHost.toLowerCase().includes('gmail') ||
+    ['gmail.com', 'googlemail.com'].includes(getEmailDomain(cfg.smtpUser));
+  const sameDomainAsAuth =
+    Boolean(cfg.smtpFrom) && getEmailDomain(cfg.smtpFrom) === getEmailDomain(cfg.smtpUser);
+  const effectiveSenderEmail = isGmailRelay
+    ? cfg.smtpUser
+    : sameDomainAsAuth
+      ? cfg.smtpFrom
+      : cfg.smtpUser || cfg.smtpFrom;
+  const effectiveReplyTo = sameDomainAsAuth ? cfg.smtpFrom : effectiveSenderEmail;
+  const safeStoreName = cfg.storeName.replace(/"/g, '');
   const html = wrapEmailHtml({
     title: params.title,
     subtitle: params.subtitle,
     bodyHtml: params.bodyHtml,
     storeName: cfg.storeName,
-    supportEmail: cfg.supportEmail,
+    supportEmail: effectiveReplyTo || cfg.supportEmail,
+    supportPhone: cfg.supportPhone,
+  });
+  const text = htmlToPlainText({
+    title: params.title,
+    subtitle: params.subtitle,
+    bodyHtml: params.bodyHtml,
+    storeName: cfg.storeName,
+    supportEmail: effectiveReplyTo || cfg.supportEmail,
     supportPhone: cfg.supportPhone,
   });
 
@@ -147,19 +227,28 @@ export async function sendStoreEmail(params: {
       auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
     });
 
-    const fromAddress = cfg.smtpHost.toLowerCase().includes('gmail')
-      ? `"${cfg.storeName}" <${cfg.smtpUser}>`
-      : `"${cfg.storeName}" <${cfg.smtpFrom}>`;
+    const fromAddress = `"${safeStoreName}" <${effectiveSenderEmail}>`;
+    const mailHeaders: Record<string, string> =
+      params.type === 'newsletter'
+        ? {
+            Precedence: 'bulk',
+            'List-Unsubscribe': `<mailto:${effectiveReplyTo}?subject=Unsubscribe>`,
+          }
+        : {
+            'X-Auto-Response-Suppress': 'OOF, AutoReply',
+          };
 
     const maxAttempts = 3;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         await transporter.sendMail({
           from: fromAddress,
-          replyTo: cfg.smtpFrom,
+          replyTo: effectiveReplyTo,
           to: params.to.trim(),
           subject: params.subject,
+          text,
           html,
+          headers: mailHeaders,
         });
         status = 'sent';
         errorMsg = undefined;
@@ -250,7 +339,7 @@ export async function sendOrderConfirmationEmail(order: {
   items: { name: string; quantity: number; price: number; size?: string }[];
   estimatedDelivery?: Date;
 }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = resolvePublicAppUrl();
   const itemsHtml = order.items
     .map(
       (i) =>
@@ -268,9 +357,8 @@ export async function sendOrderConfirmationEmail(order: {
     bodyHtml: `
       <div class="box">
         <p style="margin:0 0 8px;"><strong>Order Number:</strong> ${escapeHtml(order.orderNumber)}</p>
-        <p style="margin:0 0 8px;"><strong>Estimated Delivery:</strong> ${
-          order.estimatedDelivery ? new Date(order.estimatedDelivery).toDateString() : '5-7 Business Days'
-        }</p>
+        <p style="margin:0 0 8px;"><strong>Estimated Delivery:</strong> ${order.estimatedDelivery ? new Date(order.estimatedDelivery).toDateString() : '5-7 Business Days'
+      }</p>
         <table style="width:100%;border-collapse:collapse;margin-top:12px;">
           ${itemsHtml}
           <tr><td style="padding-top:10px;"><strong>Total</strong></td><td style="padding-top:10px;text-align:right;"><strong>$${order.total.toLocaleString()}</strong></td></tr>
@@ -290,7 +378,7 @@ export async function sendOrderTrackingEmail(order: {
   carrier?: string;
   note?: string;
 }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = resolvePublicAppUrl();
   const isCancelled = order.status === 'cancelled';
   const isDelivered = order.status === 'delivered';
   return sendStoreEmail({
@@ -320,7 +408,7 @@ export async function sendPaymentFailedEmail(params: {
   orderNumber: string;
   total: number;
 }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = resolvePublicAppUrl();
   return sendStoreEmail({
     to: params.email,
     subject: `Payment Issue — Order ${params.orderNumber} | ShopAssist AI`,
@@ -374,7 +462,7 @@ export async function sendTicketCreatedEmail(params: {
   subject: string;
   message: string;
 }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = resolvePublicAppUrl();
   return sendStoreEmail({
     to: params.email,
     subject: `Support Ticket Received [${params.ticketNumber}] — ${params.subject}`,
@@ -403,7 +491,7 @@ export async function sendTicketReplyEmail(params: {
   status: string;
   replyMessage?: string;
 }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = resolvePublicAppUrl();
   const hasReply = Boolean(params.replyMessage && params.replyMessage.trim());
   return sendStoreEmail({
     to: params.email,
@@ -419,10 +507,9 @@ export async function sendTicketReplyEmail(params: {
         <p style="margin:0 0 6px;"><strong>Subject:</strong> ${escapeHtml(params.subject)}</p>
         <p style="margin:0;"><strong>Current Status:</strong> ${escapeHtml(params.status.replace('_', ' ').toUpperCase())}</p>
       </div>
-      ${
-        hasReply
-          ? `<div class="reply-box"><p style="margin:0 0 6px;"><strong>Reply from Support Team:</strong></p><p style="margin:0;white-space:pre-line;">${escapeHtml(params.replyMessage!.trim())}</p></div>`
-          : `<p>Your support ticket status has been updated to <strong>${escapeHtml(params.status.replace('_', ' ').toUpperCase())}</strong>.</p>`
+      ${hasReply
+        ? `<div class="reply-box"><p style="margin:0 0 6px;"><strong>Reply from Support Team:</strong></p><p style="margin:0;white-space:pre-line;">${escapeHtml(params.replyMessage!.trim())}</p></div>`
+        : `<p>Your support ticket status has been updated to <strong>${escapeHtml(params.status.replace('_', ' ').toUpperCase())}</strong>.</p>`
       }
       <a class="btn" href="${appUrl}/contact">Visit Customer Care</a>
     `,
@@ -430,37 +517,37 @@ export async function sendTicketReplyEmail(params: {
 }
 
 export async function sendWelcomeEmail(params: { email: string; name: string }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = resolvePublicAppUrl();
   return sendStoreEmail({
     to: params.email,
-    subject: 'Welcome to ShopAssist AI — Your Account Is Ready',
+    subject: 'Welcome to ShopAssist AI',
     type: 'welcome',
     title: 'Welcome to ShopAssist AI',
-    subtitle: `Hi ${params.name}, your account has been created.`,
+    subtitle: `Hi ${params.name}, your ShopAssist AI account is ready.`,
     bodyHtml: `
-      <p>Thank you for joining <strong>ShopAssist AI</strong>. You can now save wishlist favorites, track orders in real time, and manage returns effortlessly.</p>
+      <p>Thank you for creating your <strong>ShopAssist AI</strong> account. You can now track orders, manage your saved addresses, and handle returns from your account dashboard.</p>
       <div class="box">
-        <p style="margin:0 0 6px;"><strong>Welcome Gift:</strong> Use code <strong>WELCOME10</strong> at checkout for <strong>10% off</strong> your order.</p>
+        <p style="margin:0;">New member code: <strong>WELCOME10</strong> (10% off at checkout).</p>
       </div>
-      <a class="btn" href="${appUrl}/products">Explore New Arrivals</a>
+      <a class="btn" href="${appUrl}/products">Browse Collections</a>
     `,
   });
 }
 
 export async function sendNewsletterWelcomeEmail(params: { email: string }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = resolvePublicAppUrl();
   return sendStoreEmail({
     to: params.email,
-    subject: 'Subscribed to ShopAssist AI Updates + WELCOME10 Offer',
+    subject: 'Your ShopAssist AI Newsletter Subscription',
     type: 'newsletter',
     title: 'Newsletter Subscription Confirmed',
-    subtitle: 'You are now on our exclusive collections & seasonal updates list.',
+    subtitle: 'You are subscribed to seasonal collection updates from ShopAssist AI.',
     bodyHtml: `
-      <p>Thank you for subscribing! You’ll be first to hear about Winter arrivals, Restocks, and Special Offers.</p>
+      <p>Thank you for subscribing to <strong>ShopAssist AI</strong>. We will send occasional updates when new seasonal collections and restocks arrive.</p>
       <div class="box">
-        <p style="margin:0;"><strong>Exclusive Subscriber Code:</strong> Use <strong>WELCOME10</strong> at Cart or Checkout for <strong>10% off</strong>.</p>
+        <p style="margin:0;">Subscriber code: <strong>WELCOME10</strong> (10% off at checkout).</p>
       </div>
-      <a class="btn" href="${appUrl}/products">Shop Now</a>
+      <a class="btn" href="${appUrl}/products">View Storefront</a>
     `,
   });
 }
@@ -470,7 +557,7 @@ export async function sendAccountSecurityEmail(params: {
   name: string;
   summary: string;
 }) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const appUrl = resolvePublicAppUrl();
   return sendStoreEmail({
     to: params.email,
     subject: 'Account Security & Profile Update | ShopAssist AI',
