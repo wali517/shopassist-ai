@@ -41,10 +41,23 @@ function isPublicUrl(url: string): boolean {
   }
 }
 
+// Your live site address. Falls back to the address that Vercel, Render or Netlify provide.
+export function getAppUrl(): string {
+  const vercelHost = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  const candidates = [
+    process.env.APP_URL,
+    process.env.NEXT_PUBLIC_APP_URL,
+    vercelHost ? `https://${vercelHost}` : '',
+    process.env.RENDER_EXTERNAL_URL,
+    process.env.URL,
+  ].map((url) => (url || '').trim().replace(/\/+$/, ''));
+  return candidates.find(isPublicUrl) || '';
+}
+
 function linkButton(path: string, label: string): string {
-  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '');
-  if (!isPublicUrl(appUrl)) {
-    console.warn(`Email button "${label}" left out: set NEXT_PUBLIC_APP_URL to your public https URL`);
+  const appUrl = getAppUrl();
+  if (!appUrl) {
+    console.warn(`Email button "${label}" left out: set APP_URL to your public https URL`);
     return '';
   }
   return `<a class="btn" href="${escapeHtml(appUrl + path)}">${escapeHtml(label)}</a>`;
@@ -75,6 +88,19 @@ function isRealRecipient(email?: string | null): boolean {
   const trimmed = email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return false;
   return !['guest@shopassist.ai', 'guest@shopassistai.com', 'customer@shopassist.ai'].includes(trimmed);
+}
+
+// Timeouts keep a slow mail server from hanging the request on a live host
+function createMailer(cfg: { smtpHost: string; smtpPort: number; smtpUser: string; smtpPass: string }) {
+  return nodemailer.createTransport({
+    host: cfg.smtpHost,
+    port: cfg.smtpPort,
+    secure: cfg.smtpPort === 465,
+    auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+  });
 }
 
 export async function resolveSmtpConfig() {
@@ -217,12 +243,7 @@ export async function sendStoreEmail(params: {
   if (!isRealRecipient(params.to)) {
     errorMsg = 'Skipped delivery for placeholder recipient address';
   } else if (cfg.isReady) {
-    const transporter = nodemailer.createTransport({
-      host: cfg.smtpHost,
-      port: cfg.smtpPort,
-      secure: cfg.smtpPort === 465,
-      auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
-    });
+    const transporter = createMailer(cfg);
 
     // A Reply-To on a different domain from From is a common spam signal
     const replyTo = [cfg.supportEmail, cfg.smtpFrom].find(
@@ -288,12 +309,7 @@ export async function verifyAndSendTestEmail(testTo: string) {
         'Missing SMTP user, password or sender address. Set EMAIL_USER, EMAIL_PASS (and EMAIL_FROM for non-Gmail) in .env.local or save them in SMTP Email Config.',
     };
   }
-  const transporter = nodemailer.createTransport({
-    host: cfg.smtpHost,
-    port: cfg.smtpPort,
-    secure: cfg.smtpPort === 465,
-    auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
-  });
+  const transporter = createMailer(cfg);
   try {
     await transporter.verify();
   } catch (err) {
