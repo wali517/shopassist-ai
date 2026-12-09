@@ -171,10 +171,9 @@ function AdminSettingsContent() {
           </div>
 
           <AdminImageInput
-            label="Store Logo (URL or Upload)"
+            label="Store Logo"
             value={storefront.logoUrl || '/shopassist-logo.svg'}
             onChange={(val) => setStorefront({ ...storefront, logoUrl: val })}
-            placeholder="/shopassist-logo.svg"
           />
 
           <div>

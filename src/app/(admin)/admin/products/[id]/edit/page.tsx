@@ -265,11 +265,10 @@ export default function EditProductPage() {
         </div>
 
         <AdminImageInput
-          label="Product Images (URLs one per line or Upload)"
+          label="Product Images"
           value={form.imagesText}
           onChange={(val) => setForm({ ...form, imagesText: val })}
           multiple
-          placeholder="https://example.com/product-image.jpg"
         />
 
         <div className="flex flex-wrap gap-6 text-[#333333] text-xs">

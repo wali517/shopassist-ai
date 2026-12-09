@@ -49,7 +49,6 @@ export default function AdminImageInput({
   value,
   onChange,
   multiple = false,
-  placeholder = 'https://example.com/image.jpg',
 }: {
   label: string;
   value: string;
@@ -153,23 +152,6 @@ export default function AdminImageInput({
           {uploading ? 'Uploading...' : multiple ? 'Upload Images' : 'Upload Image'}
         </button>
       </div>
-
-      {multiple ? (
-        <textarea
-          rows={3}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
-          className="w-full bg-white border border-[#d4d4d4] rounded-[10px] px-3.5 py-2.5 text-black focus:border-black outline-none"
-        />
-      ) : (
-        <input
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
-          className="w-full bg-white border border-[#d4d4d4] hover:border-black rounded-[10px] px-3.5 py-2.5 text-black focus:border-black outline-none transition-colors"
-        />
-      )}
 
       {items.length > 0 && (
         <div className="flex flex-wrap gap-2 pt-1">

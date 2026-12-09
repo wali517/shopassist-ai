@@ -232,10 +232,9 @@ export default function AdminCategoriesPage() {
           />
         </div>
         <AdminImageInput
-          label="Category Image (URL or Upload)"
+          label="Category Image"
           value={form.image}
           onChange={(val) => setForm({ ...form, image: val })}
-          placeholder="https://example.com/category-image.jpg"
         />
         <div>
           <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#444444] mb-1">Description</label>
